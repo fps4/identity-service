@@ -66,8 +66,10 @@ export interface Actor {
 /** What a service records. Everything else in the envelope is derived at emit. */
 export interface Act {
   type: RecordType;
-  /** The principal the act is about — its maestro id. */
+  /** What the act is about — a principal's maestro id, or the id of the `subjectType` it names. */
   subject: string;
+  /** The envelope's `subject_type`; a principal unless an act says otherwise (an approval request is `approval`). */
+  subjectType?: string;
   body: Record<string, unknown>;
   occurred_at?: string;
 }
@@ -178,7 +180,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
           event_id: uuidv7(),
           workspace_id: config.workspaceId,
           seq: start + i + 1,
-          subject_type: 'principal',
+          subject_type: act.subjectType ?? 'principal',
           subject_id: act.subject,
           subject_seq: subjectSeq,
           type: act.type,

@@ -9,6 +9,9 @@
  *   PrincipalReinstated@1    it can act again (enabled, unlocked)
  *   PrincipalProfileChanged@1 a person changed a part of their own profile — which part, never its value
  *   SeatOccupancyChanged@1   a seat was granted to or revoked from a principal on an application
+ *   ApprovalRequested@1      a machine asked a named person to authorise acts (maestro ADR-0063)
+ *   ApprovalAnswered@1       the person approved or refused the request
+ *   ApprovalExpired@1        the request lapsed unanswered
  *
  * `SeatOccupancyChanged` is where identity-service's own model meets maestro's vocabulary: an
  * application's ROLE (its catalogue key, stamped into the token's `roles` claim) is the SEAT, and a user's
@@ -35,6 +38,18 @@ export type SuspensionReason = (typeof SUSPENSION_REASONS)[number];
 export type ReinstatementReason = (typeof REINSTATEMENT_REASONS)[number];
 export type SeatChange = (typeof SEAT_CHANGES)[number];
 
+/**
+ * What every approval event says, and no more: the request's id, the two principals, the actions asked
+ * for, and — once there is one — the outcome. An act's sentence and parameters stay in identity-service
+ * (maestro ADR-0063 §7); an action is a token, which is why a request refuses one that is not.
+ */
+const approval = {
+  approval: token,                         // apr-…
+  requester: token,                        // the machine's principal id
+  approver: token,                         // the person's principal id
+  actions: z.array(token).min(1).max(50)   // one per act, in order
+};
+
 const bodies = {
   PrincipalRegistered: z.object({
     kind: z.enum(PRINCIPAL_KINDS),
@@ -56,7 +71,10 @@ const bodies = {
     application: token,      // the application id
     change: z.enum(SEAT_CHANGES),
     oversight_level: z.enum(OVERSIGHT_LEVELS)
-  }).strict()
+  }).strict(),
+  ApprovalRequested: z.object({ ...approval }).strict(),
+  ApprovalAnswered: z.object({ ...approval, outcome: z.enum(['approved', 'refused']) }).strict(),
+  ApprovalExpired: z.object({ ...approval, outcome: z.literal('expired') }).strict()
 } as const;
 
 export type RecordType = keyof typeof bodies;

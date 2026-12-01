@@ -12,10 +12,10 @@ export interface AuditLogDocument {
   at: Date;
   principalClientId?: string;  // token `cid`
   principalSubject?: string;   // token `sub`
-  action: string;              // e.g. 'client.rotateSecret', 'user.create', 'invite.create'
+  action: string;              // e.g. 'client.rotateSecret', 'user.create', 'invite.create', 'approval.request'
   method: string;
   path: string;
-  targetType?: string;         // 'client' | 'user' | 'key' | 'invite'
+  targetType?: string;         // 'client' | 'user' | 'key' | 'invite' | 'approval'
   targetId?: string;
   status: number;              // HTTP status the request resolved to
   meta?: Record<string, unknown>;

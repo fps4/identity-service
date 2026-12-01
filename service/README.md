@@ -82,8 +82,9 @@ owner of a value that must be one of a kind (an email, a code digest, a login ha
 - `invite` – registration invites (RQ-0013); the code digest through `unique#invite_code`.
 - `key_store` – RSA signing key material, keyed by `kid`.
 - `audit_log` – the management plane's append-only trail (ADR-0007), keyed by a UUIDv7 so the latest is a reverse key query.
+- `approval` – an approval request `apr-…` (maestro ADR-0063): requester, approver, its acts (one JSON string, `actsJson`), `state` (`pending`, then once `approved` / `refused` / `expired`), `createdAt`, `expiresAt`, who answered and when. An approver's requests through `gsi1` (`<state>#<createdAt>#<id>`, rewritten with each move). Never swept: it is the record's, not a session's.
 - `principal` – the maestro principal registry (ADR-0022): the maestro principal id (`prn-h-…` / `prn-a-…` / `prn-w-…`), with its kind (`principal_kind` in the item), `status` and what it binds to (unique through `unique#principal_subject`). Rows are retired, never deleted. `user.principalId` / `oauth_client.principalId` point here.
-- `outbox` – maestro spine envelopes the registry emits (`PrincipalRegistered`, `PrincipalSuspended`, `PrincipalReinstated`, `SeatOccupancyChanged`) in the same transaction as the change, keyed by `seq`, plus the relay's `delivered` / `delivered_at` / `attempts`; while undelivered, on the sparse `pending` index.
+- `outbox` – maestro spine envelopes the registry emits (`PrincipalRegistered`, `PrincipalSuspended`, `PrincipalReinstated`, `SeatOccupancyChanged`, and an approval request's `ApprovalRequested`, `ApprovalAnswered`, `ApprovalExpired`) in the same transaction as the change, keyed by `seq`, plus the relay's `delivered` / `delivered_at` / `attempts`; while undelivered, on the sparse `pending` index.
 - `counter` – the outbox's per-workspace `seq` (`outbox`) and per-principal `subject_seq` (`subject#<prn>`), advanced in the emitting transaction on the condition that they did not move.
 
 See `../docs/guides/tenant-config.md` for deployment configuration and registering applications & credentials.

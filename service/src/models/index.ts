@@ -16,3 +16,4 @@ export type { PrincipalDocument, PrincipalKind, PrincipalStatus } from './princi
 export type { OutboxDocument } from './outbox.js';
 export type { CounterDocument } from './counter.js';
 export type { PreferencesDocument } from './preferences.js';
+export type { ApprovalDocument, ApprovalAct, ApprovalState, JsonValue } from './approval.js';

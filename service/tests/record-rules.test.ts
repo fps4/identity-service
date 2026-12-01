@@ -74,7 +74,10 @@ describe('the three types and their bodies (ADR-0022 §3)', () => {
   const schema = (type: string) => RECORD_TYPES.get(typeKey(type, 1))!;
 
   it('are declared, versioned, and no more', () => {
-    expect(RECORD_TYPE_NAMES.sort()).toEqual(['PrincipalProfileChanged', 'PrincipalRegistered', 'PrincipalReinstated', 'PrincipalSuspended', 'SeatOccupancyChanged']);
+    expect(RECORD_TYPE_NAMES.sort()).toEqual([
+      'ApprovalAnswered', 'ApprovalExpired', 'ApprovalRequested',
+      'PrincipalProfileChanged', 'PrincipalRegistered', 'PrincipalReinstated', 'PrincipalSuspended', 'SeatOccupancyChanged'
+    ]);
     for (const name of RECORD_TYPE_NAMES) expect(RECORD_TYPES.has(typeKey(name, 1))).toBe(true);
   });
 
@@ -91,6 +94,23 @@ describe('the three types and their bodies (ADR-0022 §3)', () => {
     expect(schema('PrincipalSuspended').safeParse({ reason: 'left the company' }).success).toBe(false);
     expect(schema('PrincipalReinstated').safeParse({ reason: 'enabled' }).success).toBe(true);
     expect(schema('PrincipalReinstated').safeParse({ reason: 'disabled' }).success).toBe(false);
+  });
+
+  it('the approval events carry the request, its two principals, the actions and the outcome — tokens only, never a sentence or parameters (maestro ADR-0063 §7)', () => {
+    const body = { approval: 'apr-abc123', requester: 'prn-a-abc123', approver: 'prn-h-abc123', actions: ['decide', 'save_field'] };
+    expect(schema('ApprovalRequested').safeParse(body).success).toBe(true);
+    expect(schema('ApprovalAnswered').safeParse({ ...body, outcome: 'approved' }).success).toBe(true);
+    expect(schema('ApprovalAnswered').safeParse({ ...body, outcome: 'refused' }).success).toBe(true);
+    expect(schema('ApprovalAnswered').safeParse({ ...body, outcome: 'expired' }).success).toBe(false);
+    expect(schema('ApprovalAnswered').safeParse(body).success).toBe(false);
+    expect(schema('ApprovalExpired').safeParse({ ...body, outcome: 'expired' }).success).toBe(true);
+    expect(schema('ApprovalExpired').safeParse({ ...body, outcome: 'approved' }).success).toBe(false);
+    // A sentence, parameters, a subject or an extra field is refused, and so is a list of no actions.
+    expect(schema('ApprovalRequested').safeParse({ ...body, actions: ['Accept the decision'] }).success).toBe(false);
+    expect(schema('ApprovalRequested').safeParse({ ...body, actions: [] }).success).toBe(false);
+    expect(schema('ApprovalRequested').safeParse({ ...body, description: 'Accept it' }).success).toBe(false);
+    expect(schema('ApprovalRequested').safeParse({ ...body, params: { outcome: 'accept' } }).success).toBe(false);
+    expect(schema('ApprovalRequested').safeParse({ ...body, approval: 'apr abc' }).success).toBe(false);
   });
 
   it('PrincipalProfileChanged names the field that changed, never its value', () => {

@@ -149,6 +149,25 @@ export const CONFIG = {
     staticOrigins: parseOrigins(process.env.CORS_ORIGINS),
     allowedMethods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS']
   },
+  // Approval requests (maestro ADR-0063): an agent or a service asks a named person to authorise acts.
+  // Fixed rules, not deployment knobs: a request lives 15 minutes unless it asks for longer, and never
+  // longer than 24 hours; the rest are ceilings that keep one request inside one table item.
+  approvals: {
+    defaultExpirySec: 15 * 60,
+    maxExpirySec: 24 * 60 * 60,
+    maxActs: 50,
+    /** The sentence a person reads: code points, once trimmed. */
+    maxDescriptionLength: 500,
+    /** An act's `subject`, and its `params`, as canonical JSON, in bytes. */
+    maxSubjectBytes: 4 * 1024,
+    maxParamsBytes: 64 * 1024,
+    /** All the acts of one request together, as canonical JSON, in bytes — below DynamoDB's 400 KB item. */
+    maxActsBytes: 256 * 1024,
+    /** How deep an act's `subject` or `params` may nest (DynamoDB's own ceiling is 32 levels). */
+    maxJsonDepth: 12,
+    /** What `GET /v1/approvals` answers at most. */
+    maxListed: 100
+  },
   // Self-hosted runtime observability. The golden-signal recorder times requests into this rolling
   // window and /admin/v1/stats reports the rollup. Nothing leaves the process: this replaced the
   // outbound maestro heartbeat/telemetry channel, which made an upstream service depend on a

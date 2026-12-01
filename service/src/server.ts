@@ -10,6 +10,7 @@ import sessionRoutes from './routes/session-routes.js';
 import oauthRoutes from './routes/oauth-routes.js';
 import adminRoutes from './routes/admin-routes.js';
 import { createMeRouter } from './routes/me-routes.js';
+import { createApprovalRouter } from './routes/approval-routes.js';
 import { verifyOwnToken } from './core/own-token.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
@@ -76,6 +77,9 @@ async function bootstrap() {
   // The person's own routes (maestro ADR-0029): their name and preferences, with their own token. Before the
   // legacy `/v1` router, which owns nothing under `/v1/me`.
   app.use('/v1/me', createMeRouter({ store, verifyToken: verifyOwnToken, record: recordConfig }));
+  // Approval requests (maestro ADR-0063): a machine asks a named person to authorise acts, the person answers
+  // with their own token. Also before the legacy `/v1` router.
+  app.use('/v1/approvals', createApprovalRouter({ store, verifyToken: verifyOwnToken, record: recordConfig }));
   app.use('/v1', sessionRoutes);
   // The set-password page a link opens (services/password-links.ts): first-party, server-rendered.
   app.use(passwordRoutes);

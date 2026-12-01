@@ -6,6 +6,7 @@
 import type { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { applications } from './applications.js';
+import { approvals } from './approvals.js';
 import { assignments } from './assignments.js';
 import { audit } from './audit.js';
 import { authorizations } from './authorizations.js';
@@ -49,6 +50,7 @@ export interface Store {
   readonly principals: ReturnType<typeof principals>;
   readonly outbox: ReturnType<typeof outbox>;
   readonly counters: ReturnType<typeof counters>;
+  readonly approvals: ReturnType<typeof approvals>;
   /** Commit a transaction's writes as one. */
   commit(tx: Transaction): Promise<void>;
   /**
@@ -83,6 +85,7 @@ export function createStore(config: StoreConfig, clients_?: { client: DynamoDBCl
     principals: principals(db),
     outbox: outbox(db),
     counters: counters(db),
+    approvals: approvals(db),
     commit: (tx) => commit(db, tx),
     connect: async () => ({ warnings: (await describeAndCheck(client, config.tableName)).warnings }),
     scan: (pageSize) => scanAll(db, pageSize)

@@ -149,8 +149,16 @@ Terms where identity-service's business language and code diverge, or that a con
   `user.roles` to the identity-console assignment. The bootstrap operator
   (`admin@identity-service.fps4.nl`) is always seeded with that assignment so the console is never lockable.
 
+- **Approval request** — an `apr-…` item (`approvals`, maestro ADR-0063): a machine credential (an agent's or a workload's) asks a
+  named person to authorise one or more **acts**, each naming the service that will run it (`audience`), the
+  `action`, its `subject` and `params` (opaque here, kept whole, with `params_sha256` of the params as canonical
+  JSON) and the sentence a person reads. It is `pending`, then exactly one of `approved`, `refused`, `expired` by a
+  conditional write; a request lapses when it is next read, listed or answered after `expires_at`. Every move is an
+  audit-log entry and an event (`ApprovalRequested`, `ApprovalAnswered`, `ApprovalExpired`), in the move's own
+  transaction. The token issued after a yes (a *grant*) is a later change.
+
 - **Audit log** — the append-only `audit_logs` collection recording every management mutation (who, what,
-  when). The per-actor accountability ADR-0003 said a static admin secret could not provide.
+  when) and every move of an approval request. The per-actor accountability ADR-0003 said a static admin secret could not provide.
 
 - **MCP management server** — the Model Context Protocol face of the management plane (`npm run mcp`,
   stdio JSON-RPC). A thin adapter over the same service layer + admin-auth + audit as the HTTP API — one
