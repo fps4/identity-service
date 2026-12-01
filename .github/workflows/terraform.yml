@@ -3,8 +3,9 @@ name: terraform
 # The deployment's gate (maestro ADR-0016/0017): the module is formatted, valid and passes its tests
 # against a mocked provider; the Lambda bundles build, boot and carry an SBOM. The demo example
 # (terraform/examples/demo) is formatted here but not validated: it takes the spine's module from a
-# repository this public one cannot read, so a tenant's own pipeline is where it is proven. Nothing here touches an account — a public repository
-# deploys nowhere. What AWS makes of the module is proven by the first tenant's pipeline.
+# repository this public one cannot read, so a tenant's own pipeline is where it is proven. Nothing
+# here touches an account — a public repository deploys nowhere. What AWS makes of the module is
+# proven by the first tenant's pipeline.
 
 on:
   pull_request:
