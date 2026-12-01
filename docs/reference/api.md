@@ -421,6 +421,64 @@ Content-Type: application/json
 
 ---
 
+## `/v1/approvals` — approval requests
+
+A machine credential asks a named person to authorise acts; the person approves or refuses with their own token
+(maestro ADR-0063). The token is one this service issued, of any
+audience (verified against its own keys); a `cid` claim makes it a machine's, otherwise it is a person's. Every
+answer is `Cache-Control: no-store`; errors are `{ "error", "error_description" }`. The rules, the `params_sha256`
+recipe and the record are in the [README](../../README.md#approval-requests).
+
+### `POST /v1/approvals`
+
+- **Who**: a machine token — a registered agent's or workload's `client_credentials` credential.
+- **Body** (`Content-Type: application/json`): `approver` (the person's principal id, `prn-h-…`, an active person of the realm), `acts` (1 to 50), and optionally `expires_in` (whole seconds; default 900, at most 86 400).
+- **An act**: `audience` (an application's `audience` or one of its `resources`), `action` (a lower-case token), `subject` (a non-empty JSON object, at most 4 KiB as canonical JSON), `params` (JSON, not `null`, at most 64 KiB), `description` (one line, at most 500 characters). Together the acts are at most 256 KiB; `subject` and `params` nest at most 12 levels.
+- **`201`**: `{ "id": "apr-…", "state": "pending", "created_at": …, "expires_at": … }`.
+
+```http
+POST /v1/approvals
+Authorization: Bearer eyJ…
+Content-Type: application/json
+
+{ "approver": "prn-h-…", "expires_in": 900, "acts": [ { "audience": "demo-specs", "action": "decide",
+  "subject": { "artifact": "art-demo1", "ordinal": 2, "digest": "sha256:abc123" },
+  "params": { "outcome": "accept", "reason": "meets the criteria" },
+  "description": "Accept version 2 of the demo decision at its Adoption gate" } ] }
+```
+
+Errors: `400` any act short of a field, no acts or more than 50, an unknown `audience`, an `approver` who is not an active person, an `expires_in` that is not whole seconds from 1 to 86 400, a body that is not JSON (nothing is kept; the description names every fault); `401` no bearer token or one this service cannot verify; `403` a person's token, a credential that is no machine principal (a user-login credential, or one deleted since the token was issued), or no human configured as answerable for the deployment's automation (`MAESTRO_ACCOUNTABLE`).
+
+### `GET /v1/approvals?state=pending`
+
+- **Who**: a person's own token. Answers `{ "approvals": [ … ] }` — the pending requests that name them as approver, newest first (at most 100), each whole as below, and no one else's. A pending request past its expiry is expired now, recorded once, and left out.
+- Errors: `400` a `state` other than `pending`; `401`; `403` a machine token, or a token naming no active user.
+
+### `GET /v1/approvals/{id}`
+
+- **Who**: the requester (its machine token) or the approver (their own token). Answers the whole request:
+
+```json
+{
+  "id": "apr-…", "state": "pending | approved | refused | expired",
+  "created_at": "…", "expires_at": "…",
+  "requester": { "principal": "prn-a-…", "client_id": "…", "client_name": "…" },
+  "approver": { "principal": "prn-h-…", "user_id": "…" },
+  "acts": [ { "audience": "…", "action": "…", "subject": { }, "params": { }, "params_sha256": "…", "description": "…" } ],
+  "answered": { "by": "prn-h-…", "at": "…" }
+}
+```
+
+  `answered` is `null` while pending and once expired. A pending request past its expiry is `expired` in the answer, recorded once.
+- Errors: `401`; `403` a token that names no one who may use this (a deleted credential, a disabled user); `404` anyone else, a request that is none, and an id that is not one of ours.
+
+### `POST /v1/approvals/{id}/approve` and `POST /v1/approvals/{id}/refuse`
+
+- **Who**: the approver, with their own token. No body. Answers the whole request as above, `approved` or `refused`, with `answered.by` and `answered.at`. A request is answered once.
+- Errors: `401`; `403` anyone else — another person, the requester, any machine token — and a token naming no active user; `404` no such request; `409` the request is no longer pending: answered already, or expired (an answer at or after `expires_at` is too late). Nothing changes on a refusal.
+
+---
+
 ## `GET /health`
 
 Simple status endpoint returning `{ "status": "ok" }`. Useful for orchestrators and monitoring.

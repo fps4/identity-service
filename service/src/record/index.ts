@@ -1,9 +1,9 @@
 /**
  * maestro's record, from this service's side (ADR-0022): the principal registry mints maestro principal
  * ids and emits its lifecycle — `PrincipalRegistered`, `PrincipalSuspended`, `PrincipalReinstated`,
- * `PrincipalProfileChanged`, `SeatOccupancyChanged` — to the spine through a transactional outbox that a relay drains.
+ * `PrincipalProfileChanged`, `SeatOccupancyChanged` — and, for an approval request (maestro ADR-0063), `ApprovalRequested`, `ApprovalAnswered`, `ApprovalExpired` — to the spine through a transactional outbox that a relay drains.
  */
-export { mintPrincipalId, kindOfPrincipalId, realmOf } from './ids.js';
+export { mintPrincipalId, mintApprovalId, kindOfPrincipalId, realmOf } from './ids.js';
 export {
   RECORD_TYPES,
   RECORD_TYPE_NAMES,

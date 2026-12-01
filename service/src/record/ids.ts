@@ -24,6 +24,9 @@ const KIND_LETTER: Record<PrincipalKind, 'h' | 'a' | 'w'> = { human: 'h', agent:
 
 export const mintPrincipalId = (kind: PrincipalKind): string => `prn-${KIND_LETTER[kind]}-${token(12)}`;
 
+/** An approval request's id (maestro ADR-0063): `apr-` and 20 characters of the same alphabet — 100 bits, not guessable. */
+export const mintApprovalId = (): string => `apr-${token(20)}`;
+
 /** The kind a principal id claims by its letter; the registry says what it actually is. */
 export function kindOfPrincipalId(id: string): PrincipalKind | undefined {
   const letter = id.slice(4, 5);

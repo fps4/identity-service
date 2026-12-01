@@ -70,8 +70,50 @@ The service listens on `PORT` (default `7305`). Health check at `GET /health`.
 - `GET /.well-known/openid-configuration` – OIDC discovery: the issuer, endpoints and JWKS URI, for verifiers that find keys through discovery (AWS API Gateway's JWT authorizer).
 - `POST /v1/sessions` – persist session, issue legacy session JWT (in migration).
 - `PATCH /v1/sessions/:sessionId` – attach contact identifiers or cookie context.
+- `/v1/approvals` – **approval requests** (maestro ADR-0063): a machine credential asks a named person to authorise acts; the person approves or refuses with their own token. See [Approval requests](#approval-requests).
 - `/admin/v1/*` – the authenticated **management plane** (ADR-0007): **applications** (their role catalogues, members, and credentials — ADR-0020), **credentials** (OAuth clients under an application), users, **assignments** (user↔app entitlements — ADR-0019), invites, signing keys, stats, and audit. Network-restricted, scoped per actor, append-only audited. The same operations are exposed to agents over an **MCP server** (`npm run mcp`).
 - See `docs/reference/api.md` for full payloads and responses.
+
+## Approval requests
+
+An agent or a service asks that a named person authorise one or more **acts** (maestro ADR-0063), and the person says yes or no while signed in as themselves. identity-service holds the request (`apr-…`), expires it, and records every move in the audit log and, through the outbox, on maestro's spine. It does not issue anything after a yes: the grant is a later change.
+
+| Route | Who may call it | Refusals |
+|-------|-----------------|----------|
+| `POST /v1/approvals` | a machine token — a registered agent's or workload's client credential | `400` the request is wrong (nothing is kept) · `401` no token or one this service did not issue · `403` a person's token, or a credential that is no machine principal |
+| `GET /v1/approvals?state=pending` | a person's token — the pending requests that name them as approver, newest first | `400` another state · `401` · `403` a machine token |
+| `GET /v1/approvals/{id}` | the requester (a machine token) or the approver (their own token) | `401` · `403` a token that names no one who may use this · `404` anyone else, and an id that is none |
+| `POST /v1/approvals/{id}/approve`, `…/refuse` | the approver, with their own token, once | `401` · `403` anyone else, a machine token included · `404` no such request · `409` it is no longer pending (answered, or expired) |
+
+A request is `{ "approver": "prn-h-…", "acts": [ … ], "expires_in": 900 }`. `approver` is the person's principal id (their token's `prn`), an active person of the realm. `expires_in` is whole seconds, 15 minutes when absent, at most 24 hours (`400` above). `acts` holds 1 to 50 acts, each:
+
+```json
+{
+  "audience": "demo-specs",
+  "action": "decide",
+  "subject": { "artifact": "art-demo1", "ordinal": 2, "digest": "sha256:abc123" },
+  "params": { "outcome": "accept", "reason": "meets the criteria" },
+  "description": "Accept version 2 of the demo decision at its Adoption gate"
+}
+```
+
+`audience` is a service this realm knows: an application's `audience` or one of its `resources`. `action` is a lower-case token (`decide`, `confirm_facets`, `save_field`, …). `subject` (an object of tokens naming what the act is about) and `params` are JSON that identity-service keeps whole and never reads. `description` is the sentence the person reads: one line, at most 500 characters, with no control or invisible character. An act short of any of them, no acts, more than 50, an `audience` the realm does not know, or an approver who is not an active person is `400`, naming what is wrong.
+
+The request answers `201` with `{ id, state, created_at, expires_at }`. A read answers the whole request: the requester (`principal`, `client_id`, `client_name`), the approver (`principal`, `user_id`), every act with its sentence, subject, parameters and `params_sha256`, the `state`, `created_at`, `expires_at`, and `answered` (`{ by, at }` once approved or refused, else `null`). State moves once, from `pending` to exactly one of `approved`, `refused`, `expired`, by a conditional write — two answers at the same moment, or an answer racing the expiry, commit one and refuse the other. A pending request past its expiry is `expired` from the moment it is next read, listed or answered; nothing sweeps, and that is recorded once.
+
+### `params_sha256`
+
+The SHA-256 of an act's `params` as **canonical JSON**, written as 64 lower-case hex digits, so a grant can name an act briefly. A service that checks a grant computes the same value from the parameters it was called with and compares:
+
+1. Serialise `params` by RFC 8785 (the JSON Canonicalization Scheme): object members sorted by the UTF-16 code units of their names, at every depth; no whitespace anywhere; arrays in order; strings and numbers as ECMAScript's `JSON.stringify` writes them (a number is its shortest round-trip form: `1.5`, not `1.50`; `1`, not `1.0`).
+2. Encode that string as UTF-8.
+3. Take its SHA-256 and write it in lower-case hex, without a prefix.
+
+`{"b":1,"a":[true,null,"é"]}` is hashed as `{"a":[true,null,"é"],"b":1}`. The service computes it with `canonicalize` from `@fps4/maestro-spine`, the same function that canonicalises the spine's own events; `paramsSha256` in `service/src/services/approvals.ts` is the one-line reference.
+
+### The record
+
+Each move is an entry in the audit log (`approval.request`, `approval.approve`, `approval.refuse`, `approval.expire`; `targetType` `approval`, naming the principal, the request and its acts by audience, action, subject and `params_sha256` — never the sentence or the parameters) and an event through the outbox (`ApprovalRequested@1`, `ApprovalAnswered@1`, `ApprovalExpired@1`, subject type `approval`), both written in the same transaction as the move. An event's body is tokens only — `approval` (the request's id), `requester` and `approver` (principal ids), `actions` (one per act, in order) and, once there is one, `outcome` (`approved`, `refused`, `expired`) — never an act's sentence or parameters. A request is attributed like any other act: the requester's own (`self` seat, answerable to the human named by `MAESTRO_ACCOUNTABLE`); the approver's answer is theirs alone (`O0`); an expiry is the requester's. A machine with no answerable human configured cannot ask (`403`).
 
 ## SDK Usage
 
