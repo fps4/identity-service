@@ -90,17 +90,39 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
-/** Why a value is not JSON this service will keep (finite numbers, plain objects, bounded depth), or null. */
+/**
+ * Keys no act's `subject` or `params` may hold, at any depth. `__proto__` (and `constructor`, `prototype`)
+ * would change what a copy of the value is — `{"__proto__":{"z":1},"k":1}` copied by assignment is
+ * `{"z":1,"k":1}`, so the audit entry could name a subject the request does not hold — and an empty key is
+ * an attribute name DynamoDB cannot store.
+ */
+const REFUSED_KEYS = new Set(['', '__proto__', 'constructor', 'prototype']);
+
+/** A number DynamoDB can keep as a map value: an integer within 2^53, or a fraction between 1e-100 and 2^53. */
+const storableNumber = (n: number): boolean =>
+  Number.isFinite(n) && (Number.isInteger(n) ? Number.isSafeInteger(n) : Math.abs(n) >= 1e-100);
+
+/**
+ * Why a value is not JSON this service will keep, or null: finite numbers that fit the store (integers
+ * within 2^53), plain objects without a refused key, bounded depth. Naming what is wrong, so a 400 can.
+ */
 function jsonIssue(value: unknown, depth = 1): string | null {
   if (depth > CONFIG.approvals.maxJsonDepth) return `nests deeper than ${CONFIG.approvals.maxJsonDepth} levels`;
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? null : 'holds a number that is not finite';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'holds a number that is not finite';
+    return storableNumber(value) ? null : `holds the number ${shown(value)}, which is outside what can be kept (integers within 2^53, fractions of at least 1e-100)`;
+  }
   if (Array.isArray(value)) {
     for (const item of value) { const issue = jsonIssue(item, depth + 1); if (issue) return issue; }
     return null;
   }
   if (isPlainObject(value)) {
-    for (const item of Object.values(value)) { const issue = jsonIssue(item, depth + 1); if (issue) return issue; }
+    for (const [key, item] of Object.entries(value)) {
+      if (REFUSED_KEYS.has(key)) return key === '' ? 'holds an empty key, which is not accepted' : `holds the key '${key}', which is not accepted`;
+      const issue = jsonIssue(item, depth + 1);
+      if (issue) return issue;
+    }
     return null;
   }
   return 'is not JSON';

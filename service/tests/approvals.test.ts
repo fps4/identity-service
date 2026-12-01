@@ -200,6 +200,57 @@ describe('/v1/approvals', () => {
     expect(await db.store.approvals.listByApprover(ada, 'pending', 100)).toHaveLength(1);
   });
 
+  it('AC-2: a subject or params with a __proto__, constructor or prototype key, or an empty key, at any depth, is 400 naming the key — the audit log can never name a subject the request does not hold', async () => {
+    const token = await asAgent();
+    // Raw JSON text: an object literal cannot carry an own `__proto__` key, JSON.parse can.
+    const raw = (subject: string, params: string) =>
+      `{"approver":"${ada}","acts":[{"audience":"demo-specs","action":"decide","subject":${subject},"params":${params},"description":"Accept it"}]}`;
+    const cases: Array<[string, string, string, string]> = [
+      ['__proto__ in the subject', '{"__proto__":{"z":1},"k":1}', '{}', "'__proto__'"],
+      ['__proto__ nested in the subject', '{"k":[{"a":{"__proto__":1}}]}', '{}', "'__proto__'"],
+      ['__proto__ in params', '{"k":1}', '{"__proto__":{"z":1}}', "'__proto__'"],
+      ['__proto__ nested in params', '{"k":1}', '{"a":[{"__proto__":null}]}', "'__proto__'"],
+      ['constructor in the subject', '{"constructor":"x"}', '{}', "'constructor'"],
+      ['prototype in params', '{"k":1}', '{"a":{"prototype":"x"}}', "'prototype'"],
+      ['an empty key in the subject', '{"":"x","k":1}', '{}', 'empty key'],
+      ['an empty key in params', '{"k":1}', '{"a":{"":1}}', 'empty key']
+    ];
+    for (const [what, subject, params, said] of cases) {
+      const res = await call('POST', '/', token, raw(subject, params));
+      expect(res.status, what).toBe(400);
+      expect(((await res.json()) as { error_description: string }).error_description, what).toContain(said);
+    }
+    // Nothing was kept: no request, no audit entry, no event.
+    expect(await db.store.approvals.listByApprover(ada, 'pending', 100)).toEqual([]);
+    expect(await audits()).toEqual([]);
+    expect(await events()).toEqual([]);
+    // Ordinary keys that merely look alike are fine.
+    expect((await call('POST', '/', token, raw('{"proto":1,"constructors":2,"_proto_":3}', '{}'))).status).toBe(201);
+  });
+
+  it('AC-2: a number the store cannot keep — beyond 2^53, or too small — is 400 naming it, not a 500', async () => {
+    const token = await asAgent();
+    const raw = (subject: string, params: string) =>
+      `{"approver":"${ada}","acts":[{"audience":"demo-specs","action":"decide","subject":${subject},"params":${params},"description":"Accept it"}]}`;
+    const cases: Array<[string, string, string]> = [
+      ['1e200 in the subject', '{"n":1e200}', '{}'],
+      ['an integer above 2^53 in the subject', '{"n":9007199254740993}', '{}'],
+      ['a negative integer below -2^53 in the subject', '{"n":-9007199254740993}', '{}'],
+      ['1e200 in params', '{"k":1}', '{"n":1e200}'],
+      ['an integer above 2^53 in nested params', '{"k":1}', '{"a":[{"n":123456789012345678901234567890}]}'],
+      ['1e-200 in params', '{"k":1}', '{"n":1e-200}'],
+      ['a number that overflows to infinity', '{"k":1}', '{"n":1e999}']
+    ];
+    for (const [what, subject, params] of cases) {
+      const res = await call('POST', '/', token, raw(subject, params));
+      expect(res.status, what).toBe(400);
+      expect(((await res.json()) as { error_description: string }).error_description, what).toMatch(/number/);
+    }
+    expect(await audits()).toEqual([]);
+    // The edges that are kept: 2^53 - 1, zero, a negative fraction.
+    expect((await call('POST', '/', token, raw('{"n":9007199254740991,"z":0,"f":-0.25}', '{"n":-9007199254740991,"t":1e-100}'))).status).toBe(201);
+  });
+
   it('AC-2: a person\'s own token makes no request (403); no token or a bad one is 401; a credential that is no machine principal is 403', async () => {
     const body = ask();
     expect((await call('POST', '/', await asPerson('user-ada'), body)).status).toBe(403);
