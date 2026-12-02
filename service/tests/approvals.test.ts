@@ -20,7 +20,7 @@ vi.mock('../src/utils/key-store.js', () => ({
 import { CONFIG } from '../src/config.js';
 import { verifyOwnToken } from '../src/core/own-token.js';
 import { createApprovalRouter } from '../src/routes/approval-routes.js';
-import { createApprovalService, paramsSha256 } from '../src/services/approvals.js';
+import { createApprovalService, paramsSha256, warnIfNoAnswerClients } from '../src/services/approvals.js';
 import { ensureClientPrincipal, ensureUserPrincipal, type RecordConfig } from '../src/record/index.js';
 import type { SpineEvent } from '@fps4/maestro-spine';
 import { fixtures } from './helpers/fixtures.js';
@@ -759,27 +759,43 @@ describe('/v1/approvals', () => {
     });
 
     it('AC-4: with no console client configured, anyone is 403 naming the setting, and nothing changes', async () => {
-      for (const answerClients of [[], undefined]) {
-        // `undefined` reads the deployment's own setting, which a test run leaves unset.
-        expect(CONFIG.approvals.answerClients).toEqual([]);
-        const { s, url } = await routerWith(answerClients);
-        try {
-          const id = await make();
-          for (const verb of verbs) {
-            for (const token of [await asPerson('user-ada', CONSOLE), await asPerson('user-ada', 'mcp-bridge'), await asPerson('user-ada', ''), await asAgent()]) {
-              const res = await post(url, `/${id}/${verb}`, token);
-              expect(res.status, verb).toBe(403);
-              expect(await refusedBody(res)).toContain('APPROVAL_ANSWER_CLIENTS');
+      // `undefined` reads the deployment's own setting; pin it empty here so a local service/.env cannot decide the test.
+      const deployment = CONFIG.approvals as { answerClients: readonly string[] };
+      const configured = deployment.answerClients;
+      deployment.answerClients = [];
+      try {
+        for (const answerClients of [[], undefined]) {
+          const { s, url } = await routerWith(answerClients);
+          try {
+            const id = await make();
+            for (const verb of verbs) {
+              for (const token of [await asPerson('user-ada', CONSOLE), await asPerson('user-ada', 'mcp-bridge'), await asPerson('user-ada', ''), await asAgent()]) {
+                const res = await post(url, `/${id}/${verb}`, token);
+                expect(res.status, verb).toBe(403);
+                expect(await refusedBody(res)).toContain('APPROVAL_ANSWER_CLIENTS');
+              }
             }
+            expect(await stateOf(id)).toBe('pending');
+          } finally {
+            await new Promise<void>((resolve) => s.close(() => resolve()));
           }
-          expect(await stateOf(id)).toBe('pending');
-        } finally {
-          await new Promise<void>((resolve) => s.close(() => resolve()));
         }
+      } finally {
+        deployment.answerClients = configured;
       }
       // Of its own, nothing was written beyond the two requests.
       expect(await events()).toHaveLength(2);
       expect(await audits()).toHaveLength(2);
+    });
+
+    it('AC-4: the service logs one warning at start naming the setting when no console client is configured, and none when one is', () => {
+      const warnings: string[] = [];
+      const log = { warn: (message: string) => { warnings.push(message); } };
+      expect(warnIfNoAnswerClients(log as never, [CONSOLE])).toBe(false);
+      expect(warnings).toEqual([]);
+      expect(warnIfNoAnswerClients(log as never, [])).toBe(true);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('APPROVAL_ANSWER_CLIENTS');
     });
 
     it('AC-4: the setting is a comma-separated list of client ids, spaces and empty items ignored, unset or blank for none', async () => {
@@ -787,10 +803,14 @@ describe('/v1/approvals', () => {
         const previous = process.env.APPROVAL_ANSWER_CLIENTS;
         if (value === undefined) delete process.env.APPROVAL_ANSWER_CLIENTS; else process.env.APPROVAL_ANSWER_CLIENTS = value;
         try {
+          // config.ts loads service/.env on import (without overriding the environment): not here, so a
+          // local .env that sets the variable cannot change what the test reads.
           vi.resetModules();
+          vi.doMock('dotenv', () => ({ default: { config: () => ({}) } }));
           return (await import('../src/config.js')).CONFIG.approvals.answerClients;
         } finally {
           if (previous === undefined) delete process.env.APPROVAL_ANSWER_CLIENTS; else process.env.APPROVAL_ANSWER_CLIENTS = previous;
+          vi.doUnmock('dotenv');
           vi.resetModules();
         }
       };

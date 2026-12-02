@@ -503,3 +503,10 @@ export function createApprovalService(deps: ApprovalServiceDependencies) {
 }
 
 export type ApprovalService = ReturnType<typeof createApprovalService>;
+
+/** The start-up warning for an unset `APPROVAL_ANSWER_CLIENTS` (as for an unset `MAESTRO_ACCOUNTABLE`); true when it warned. */
+export function warnIfNoAnswerClients(log: Pick<Logger, 'warn'>, answerClients: readonly string[] = CONFIG.approvals.answerClients): boolean {
+  if (answerClients.length > 0) return false;
+  log.warn('approvals: APPROVAL_ANSWER_CLIENTS is not set; no approval request can be approved or refused until it names the console\'s client (requests can still be made, read and listed)');
+  return true;
+}

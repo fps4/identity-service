@@ -11,6 +11,7 @@ import oauthRoutes from './routes/oauth-routes.js';
 import adminRoutes from './routes/admin-routes.js';
 import { createMeRouter } from './routes/me-routes.js';
 import { createApprovalRouter } from './routes/approval-routes.js';
+import { warnIfNoAnswerClients } from './services/approvals.js';
 import { verifyOwnToken } from './core/own-token.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
@@ -119,9 +120,7 @@ async function bootstrap() {
     logger.warn('record: MAESTRO_ACCOUNTABLE is not set; acts by a machine principal (an agent or a workload with an admin token) will be refused until a human is named as answerable for them');
   }
 
-  if (CONFIG.approvals.answerClients.length === 0) {
-    logger.warn('approvals: APPROVAL_ANSWER_CLIENTS is not set; no approval request can be approved or refused until it names the console\'s client (requests can still be made, read and listed)');
-  }
+  warnIfNoAnswerClients(logger);
 
   let server: Server;
 
