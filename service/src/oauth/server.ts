@@ -834,6 +834,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const accessToken = await signUserAccessToken({
       jti,
       audience: args.audience,
+      clientId: args.client._id,
       email: args.email,
       sub: args.sub,
       prn: args.prn,
@@ -890,10 +891,13 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   /** Build the user identity JWT maestro verifies: RS256, `email` + `sub` + `iss` + `aud` + `exp`/`iat`,
    *  plus an optional coarse `roles` array (RQ-0005) — additive; consumers that don't read it ignore it —
    *  and, with the record wired, `prn` + `principal_kind: human` (ADR-0022), additive likewise. A person
-   *  who has set a name carries it as `name` (maestro ADR-0062 §2); one who has not carries no claim. */
+   *  who has set a name carries it as `name` (maestro ADR-0062 §2); one who has not carries no claim.
+   *  It names the client it was issued to in `azp` (OIDC's authorized party), so a service can tell the
+   *  console's token from an MCP bridge's. Never `cid`: that marks a machine token (`resolveCaller`). */
   async function signUserAccessToken(args: {
     jti: string;
     audience: string;
+    clientId: string;
     email?: string;
     sub: string;
     prn?: string;
@@ -906,7 +910,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const keyPair = await getActiveKeyPair();
     const privateKey = await importPKCS8(keyPair.privateKeyPem, 'RS256');
 
-    const payload: Record<string, unknown> = {};
+    const payload: Record<string, unknown> = { azp: args.clientId };
     if (args.email) payload.email = args.email;
     if (args.name) payload.name = args.name;
     if (args.scope.length) payload.scope = args.scope.join(' ');

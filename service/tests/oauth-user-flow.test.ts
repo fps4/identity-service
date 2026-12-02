@@ -147,6 +147,26 @@ describe('OAuth server – Google SSO user flow (RQ-0001)', () => {
     expect(typeof payload.exp).toBe('number');
   });
 
+  it('US-0294 AC-7: the access token names the client it was issued to in a signed azp claim, on the code grant and on a refresh, and never carries cid (which marks a machine token)', async () => {
+    const publicKey = await importSPKI(signingPublicPem, 'RS256');
+    const claims = async (accessToken: string) =>
+      (await jwtVerify(accessToken, publicKey, { issuer: CONFIG.auth.jwtIssuer, audience: 'maestro-workspace', currentDate: fixedNow })).payload;
+
+    const { token } = await runHappyPath(server, verifier);
+    const issued = await claims(token.accessToken);
+    expect(issued.azp).toBe('client-maestro');
+    expect(issued).not.toHaveProperty('cid');
+
+    const refreshed = await claims((await server.refreshUserToken({ refreshToken: token.refreshToken, clientId: 'client-maestro' })).accessToken);
+    expect(refreshed.azp).toBe('client-maestro');
+    expect(refreshed).not.toHaveProperty('cid');
+
+    // The claim is signed: changing it breaks the signature.
+    const [head, body, sig] = token.accessToken.split('.');
+    const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), azp: 'other-client' })).toString('base64url');
+    await expect(claims(`${head}.${forged}.${sig}`)).rejects.toThrow();
+  });
+
   it('carries the person\'s name as the name claim — on the code grant, on a refresh after it with the new name once changed — and none for a person with none', async () => {
     const publicKey = await importSPKI(signingPublicPem, 'RS256');
     const claims = async (accessToken: string) =>

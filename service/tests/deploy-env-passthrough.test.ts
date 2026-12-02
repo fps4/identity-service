@@ -49,4 +49,10 @@ describe.skipIf(!hasRepoTree)('deployment config actually reaches the container'
   it('forwards CORS_ORIGINS, whose absence removes the policy rather than tightening it', () => {
     expect(interpolatedByCompose().has('CORS_ORIGINS')).toBe(true);
   });
+
+  // Fail-closed, so a missing forward is not a hole — but it would leave the console unable to answer a
+  // request with no error anywhere (US-0294).
+  it('forwards APPROVAL_ANSWER_CLIENTS, without which no approval request can be answered', () => {
+    expect(interpolatedByCompose().has('APPROVAL_ANSWER_CLIENTS')).toBe(true);
+  });
 });

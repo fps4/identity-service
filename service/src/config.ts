@@ -7,11 +7,13 @@ const toNumber = (value: string | undefined, fallback: number): number => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
-const parseOrigins = (value: string | undefined): string[] =>
+const parseList = (value: string | undefined): string[] =>
   (value ?? '')
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
+
+const parseOrigins = parseList;
 
 export const CONFIG = {
   environment: process.env.NODE_ENV ?? 'development',
@@ -166,7 +168,15 @@ export const CONFIG = {
     /** How deep an act's `subject` or `params` may nest (DynamoDB's own ceiling is 32 levels). */
     maxJsonDepth: 12,
     /** What `GET /v1/approvals` answers at most. */
-    maxListed: 100
+    maxListed: 100,
+    /**
+     * The client(s) whose tokens may approve or refuse a request (`APPROVAL_ANSWER_CLIENTS`, client ids,
+     * comma-separated): the console's. A person's access token names the client it was issued to (`azp`),
+     * and only a token of one of these answers a request — an MCP bridge's or a CLI's, where an agent is at
+     * work, does not. NO default: unset, no answer is accepted and the start-up log says so. Making,
+     * reading and listing requests do not depend on it.
+     */
+    answerClients: parseList(process.env.APPROVAL_ANSWER_CLIENTS)
   },
   // Self-hosted runtime observability. The golden-signal recorder times requests into this rolling
   // window and /admin/v1/stats reports the rollup. Nothing leaves the process: this replaced the

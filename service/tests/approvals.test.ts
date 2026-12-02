@@ -55,7 +55,9 @@ describe('/v1/approvals', () => {
       .sign(createPrivateKey(testPrivateKeyPem));
 
   const asAgent = (cid = 'agent-1') => sign({ cid, sub: cid });
-  const asPerson = (sub: string) => sign({ sub });
+  /** A person's access token, issued to a client (`azp`): the console's unless said otherwise. */
+  const CONSOLE = 'console-web';
+  const asPerson = (sub: string, azp: string | undefined = CONSOLE) => sign({ sub, ...(azp ? { azp } : {}) });
 
   const call = (method: 'GET' | 'POST', path: string, token?: string, body?: unknown, contentType = 'application/json') =>
     fetch(`${base}/v1/approvals${path}`, {
@@ -111,7 +113,7 @@ describe('/v1/approvals', () => {
 
     const app = express();
     app.use(express.json({ limit: '512kb' }));
-    app.use('/v1/approvals', createApprovalRouter({ store, verifyToken: verifyOwnToken, record, now: () => clock }));
+    app.use('/v1/approvals', createApprovalRouter({ store, verifyToken: verifyOwnToken, record, answerClients: [CONSOLE], now: () => clock }));
     await new Promise<void>((resolve) => {
       server = app.listen(0, () => resolve());
     });
@@ -448,9 +450,9 @@ describe('/v1/approvals', () => {
 
   it('AC-5, AC-6: an answer racing the expiry commits one of them — answered before the expiry, or expired — never both', async () => {
     // Two clocks, as two instances of the service would have: one still before the expiry, one past it.
-    const early = createApprovalService({ store: db.store, record, now: () => minutes(14) });
-    const late = createApprovalService({ store: db.store, record, now: () => minutes(16) });
-    const person = await early.resolveCaller({ sub: 'user-ada' });
+    const early = createApprovalService({ store: db.store, record, answerClients: [CONSOLE], now: () => minutes(14) });
+    const late = createApprovalService({ store: db.store, record, answerClients: [CONSOLE], now: () => minutes(16) });
+    const person = await early.resolveCaller({ sub: 'user-ada', azp: CONSOLE });
     const requester = await early.resolveCaller({ cid: 'agent-1', sub: 'agent-1' });
     for (let i = 0; i < 4; i += 1) {
       const id = await make();
@@ -612,7 +614,7 @@ describe('/v1/approvals', () => {
   it('AC-7: the entry, the event and the move are one transaction — an act the record would refuse is not performed', async () => {
     // A consequence class the spine refuses makes every event unrecordable.
     const broken = { ...record, consequenceClass: 'bad' };
-    const svc = createApprovalService({ store: db.store, record: broken, now: () => clock });
+    const svc = createApprovalService({ store: db.store, record: broken, answerClients: [CONSOLE], now: () => clock });
     const requester = await svc.resolveCaller({ cid: 'agent-1', sub: 'agent-1' });
     await expect(svc.request(requester, ask())).rejects.toThrow();
     expect(await db.store.approvals.listByApprover(ada, 'pending', 10)).toEqual([]);
@@ -621,7 +623,7 @@ describe('/v1/approvals', () => {
 
     // The same on an answer: the request stays pending, with no entry and no event of the answer.
     const id = await make();
-    const person = await svc.resolveCaller({ sub: 'user-ada' });
+    const person = await svc.resolveCaller({ sub: 'user-ada', azp: CONSOLE });
     await expect(svc.approve(person, id)).rejects.toThrow();
     expect(await stateOf(id)).toBe('pending');
     expect(await audits()).toHaveLength(1);
@@ -650,5 +652,218 @@ describe('/v1/approvals', () => {
     } finally {
       await new Promise<void>((resolve) => orphanServer.close(() => resolve()));
     }
+  });
+  // ---------------------------------------------------------------------------------------------
+  // US-0294: a request is answered only from the console — a person's token issued to a configured client.
+  describe('US-0294: answered only with a token issued to the console\'s client', () => {
+    const notAnswered = 'A request is answered only from the console';
+    const neverMachine = 'An agent or a service never answers a request, only the person it names';
+    const verbs = ['approve', 'refuse'] as const;
+
+    const refusedBody = async (res: Response) => ((await res.json()) as { error_description: string }).error_description;
+    const untouched = async (id: string) => {
+      expect(await stateOf(id)).toBe('pending');
+      expect(await events()).toHaveLength(1);   // the request's own
+      expect(await audits()).toHaveLength(1);
+    };
+
+    /** The router on its own, with the answering clients it is given. */
+    async function routerWith(answerClients: readonly string[] | undefined, logger?: { warn: (...args: unknown[]) => void }) {
+      const app = express();
+      app.use(express.json());
+      app.use('/v1/approvals', createApprovalRouter({
+        store: db.store, verifyToken: verifyOwnToken, record, answerClients, now: () => clock,
+        service: createApprovalService({ store: db.store, record, answerClients, now: () => clock, logger: logger as never })
+      }));
+      const s = await new Promise<Server>((resolve) => { const x = app.listen(0, () => resolve(x)); });
+      return { s, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1/approvals` };
+    }
+    const post = (url: string, path: string, token: string) => fetch(`${url}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+
+    it('AC-1: the approver approves or refuses with their own token issued to the console\'s client — with who and when, an audit entry and an event, as before', async () => {
+      for (const verb of verbs) {
+        const id = await make();
+        const res = await call('POST', `/${id}/${verb}`, await asPerson('user-ada', CONSOLE));
+        expect(res.status, verb).toBe(200);
+        const body = (await res.json()) as { state: string; answered: { by: string; at: string } };
+        expect(body.state).toBe(verb === 'approve' ? 'approved' : 'refused');
+        expect(body.answered).toEqual({ by: ada, at: T0.toISOString() });
+        expect((await audits()).filter((a) => a.targetId === id).map((a) => a.action)).toEqual(['approval.request', `approval.${verb}`]);
+        expect((await events()).filter((e) => e.subject_id === id).map((e) => e.type)).toEqual(['ApprovalRequested', 'ApprovalAnswered']);
+      }
+    });
+
+    it('AC-1: more than one client may be configured, each answers; a client that is not one of them does not', async () => {
+      const { s, url } = await routerWith(['console-a', 'console-b']);
+      try {
+        const id = await make();
+        expect((await post(url, `/${id}/approve`, await asPerson('user-ada', 'console-c'))).status).toBe(403);
+        expect((await post(url, `/${id}/refuse`, await asPerson('user-ada', 'console-b'))).status).toBe(200);
+        const second = await make();
+        expect((await post(url, `/${second}/approve`, await asPerson('user-ada', 'console-a'))).status).toBe(200);
+      } finally {
+        await new Promise<void>((resolve) => s.close(() => resolve()));
+      }
+    });
+
+    it('AC-2: a person\'s token issued to any other client, or to none, is 403 saying a request is answered only from the console; the request stays pending and nothing is written', async () => {
+      const id = await make();
+      for (const verb of verbs) {
+        for (const azp of ['mcp-bridge', 'cli', 'Console-Web', 'console-web ', 'console', undefined]) {
+          const res = await call('POST', `/${id}/${verb}`, await asPerson('user-ada', azp ?? ''));
+          expect(res.status, `${verb} ${String(azp)}`).toBe(403);
+          expect(await refusedBody(res), `${verb} ${String(azp)}`).toContain(notAnswered);
+        }
+        // A claim that is not a string names no client either.
+        for (const azp of [7, ['console-web'], null, { id: 'console-web' }, '']) {
+          const res = await call('POST', `/${id}/${verb}`, await sign({ sub: 'user-ada', azp }));
+          expect(res.status, `${verb} ${JSON.stringify(azp)}`).toBe(403);
+          expect(await refusedBody(res)).toContain(notAnswered);
+        }
+      }
+      await untouched(id);
+      // A client that is not the approver's own cannot answer for them either way: the check is the same for everyone.
+      expect((await call('POST', `/${id}/approve`, await asPerson('user-bo', 'mcp-bridge'))).status).toBe(403);
+      // The console's token still answers, afterwards.
+      expect((await call('POST', `/${id}/approve`, await asPerson('user-ada', CONSOLE))).status).toBe(200);
+    });
+
+    it('AC-2: the refusal comes before the request is read — the same 403 whether the request exists, names another person, or is already answered', async () => {
+      const id = await make();
+      expect((await call('POST', `/${id}/approve`, await asPerson('user-ada', CONSOLE))).status).toBe(200);
+      for (const target of [id, 'apr-doesnotexist']) {
+        const res = await call('POST', `/${target}/approve`, await asPerson('user-ada', 'mcp-bridge'));
+        expect(res.status, target).toBe(403);
+        expect(await refusedBody(res)).toContain(notAnswered);
+      }
+      // The console's own token meets the request's state as before.
+      expect((await call('POST', `/${id}/approve`, await asPerson('user-ada', CONSOLE))).status).toBe(409);
+      expect((await call('POST', '/apr-doesnotexist/approve', await asPerson('user-ada', CONSOLE))).status).toBe(404);
+    });
+
+    it('AC-3: an agent\'s or a workload\'s token — of any client, even one that also names the console\'s — is 403 saying an agent or a service never answers; nothing is written', async () => {
+      const id = await make();
+      const tokens = [
+        await asAgent(), await asAgent('agent-2'), await asAgent('worker-1'),
+        // A machine token that also carries `azp` naming the console's client is still a machine's.
+        await sign({ cid: 'agent-1', sub: 'agent-1', azp: CONSOLE })
+      ];
+      for (const verb of verbs) {
+        for (const token of tokens) {
+          const res = await call('POST', `/${id}/${verb}`, token);
+          expect(res.status, verb).toBe(403);
+          expect(await refusedBody(res), verb).toContain(neverMachine);
+        }
+      }
+      await untouched(id);
+    });
+
+    it('AC-4: with no console client configured, anyone is 403 naming the setting, and nothing changes', async () => {
+      for (const answerClients of [[], undefined]) {
+        // `undefined` reads the deployment's own setting, which a test run leaves unset.
+        expect(CONFIG.approvals.answerClients).toEqual([]);
+        const { s, url } = await routerWith(answerClients);
+        try {
+          const id = await make();
+          for (const verb of verbs) {
+            for (const token of [await asPerson('user-ada', CONSOLE), await asPerson('user-ada', 'mcp-bridge'), await asPerson('user-ada', ''), await asAgent()]) {
+              const res = await post(url, `/${id}/${verb}`, token);
+              expect(res.status, verb).toBe(403);
+              expect(await refusedBody(res)).toContain('APPROVAL_ANSWER_CLIENTS');
+            }
+          }
+          expect(await stateOf(id)).toBe('pending');
+        } finally {
+          await new Promise<void>((resolve) => s.close(() => resolve()));
+        }
+      }
+      // Of its own, nothing was written beyond the two requests.
+      expect(await events()).toHaveLength(2);
+      expect(await audits()).toHaveLength(2);
+    });
+
+    it('AC-4: the setting is a comma-separated list of client ids, spaces and empty items ignored, unset or blank for none', async () => {
+      const parsed = async (value: string | undefined) => {
+        const previous = process.env.APPROVAL_ANSWER_CLIENTS;
+        if (value === undefined) delete process.env.APPROVAL_ANSWER_CLIENTS; else process.env.APPROVAL_ANSWER_CLIENTS = value;
+        try {
+          vi.resetModules();
+          return (await import('../src/config.js')).CONFIG.approvals.answerClients;
+        } finally {
+          if (previous === undefined) delete process.env.APPROVAL_ANSWER_CLIENTS; else process.env.APPROVAL_ANSWER_CLIENTS = previous;
+          vi.resetModules();
+        }
+      };
+      expect(await parsed(undefined)).toEqual([]);
+      expect(await parsed('')).toEqual([]);
+      expect(await parsed(' , ,')).toEqual([]);
+      expect(await parsed('web')).toEqual(['web']);
+      expect(await parsed(' web , other,,third ')).toEqual(['web', 'other', 'third']);
+    });
+
+    it('AC-5: a refused answer under AC-2, AC-3 or AC-4 is no audit entry and no event, and one warning naming the principal, the request and the token\'s client — never the token', async () => {
+      const warnings: Array<[Record<string, unknown>, string]> = [];
+      const logger = { warn: (fields: Record<string, unknown>, message: string) => { warnings.push([fields, message]); } };
+      const id = await make();
+      const token = await asPerson('user-ada', 'mcp-bridge');
+      const agentToken = await asAgent();
+
+      const configured = await routerWith([CONSOLE], logger);
+      const none = await routerWith([], logger);
+      try {
+        expect((await post(configured.url, `/${id}/approve`, token)).status).toBe(403);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0][0]).toEqual({ principal: ada, approval: id, client: 'mcp-bridge' });
+
+        expect((await post(configured.url, `/${id}/refuse`, agentToken)).status).toBe(403);
+        expect(warnings).toHaveLength(2);
+        expect(warnings[1][0]).toEqual({ principal: agent, approval: id, client: 'agent-1' });
+
+        expect((await post(none.url, `/${id}/approve`, await asPerson('user-ada', CONSOLE))).status).toBe(403);
+        expect(warnings).toHaveLength(3);
+        expect(warnings[2][0]).toEqual({ principal: ada, approval: id, client: CONSOLE });
+
+        // A token with no client says so.
+        expect((await post(configured.url, `/${id}/approve`, await asPerson('user-ada', ''))).status).toBe(403);
+        expect(warnings[3][0]).toEqual({ principal: ada, approval: id, client: null });
+      } finally {
+        await new Promise<void>((resolve) => configured.s.close(() => resolve()));
+        await new Promise<void>((resolve) => none.s.close(() => resolve()));
+      }
+      for (const [fields, message] of warnings) {
+        expect(JSON.stringify([fields, message])).not.toContain(token);
+        expect(JSON.stringify([fields, message])).not.toContain(agentToken);
+      }
+      await untouched(id);
+    });
+
+    it('AC-6: making, listing and reading a request are as they were whatever client a person\'s token was issued to — or none', async () => {
+      const id = await make();
+      for (const azp of [CONSOLE, 'mcp-bridge', 'cli', '']) {
+        const person = await asPerson('user-ada', azp);
+        const list = await call('GET', '/?state=pending', person);
+        expect(list.status, azp).toBe(200);
+        expect(((await list.json()) as { approvals: Array<{ id: string }> }).approvals.map((a) => a.id)).toEqual([id]);
+        const read = await call('GET', `/${id}`, person);
+        expect(read.status, azp).toBe(200);
+        expect(((await read.json()) as { id: string }).id).toBe(id);
+        // Another person still reads nothing of it, whatever the client.
+        expect((await call('GET', `/${id}`, await asPerson('user-bo', azp))).status).toBe(404);
+        // A person's token still makes no request, whatever the client.
+        expect((await call('POST', '/', person, ask())).status, azp).toBe(403);
+      }
+      // A machine makes and reads its own, as it always did, with or without a configured client.
+      const none = await routerWith([]);
+      try {
+        const made = await fetch(none.url, { method: 'POST', headers: { authorization: `Bearer ${await asAgent()}`, 'content-type': 'application/json' }, body: JSON.stringify(ask()) });
+        expect(made.status).toBe(201);
+        const mine = await fetch(`${none.url}/${((await made.json()) as { id: string }).id}`, { headers: { authorization: `Bearer ${await asAgent()}` } });
+        expect(mine.status).toBe(200);
+        const listed = await fetch(`${none.url}/?state=pending`, { headers: { authorization: `Bearer ${await asPerson('user-ada', 'mcp-bridge')}` } });
+        expect(listed.status).toBe(200);
+      } finally {
+        await new Promise<void>((resolve) => none.s.close(() => resolve()));
+      }
+    });
   });
 });

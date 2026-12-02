@@ -50,6 +50,7 @@ the same names the spine's handlers and maestro-specs read, so one tenant module
 | --- | --- |
 | `MAESTRO_WORKSPACE_ID` | This deployment's workspace on maestro's record, `ws-<realm slug>`. Default `ws-identity-dev`; a tenant sets its own. |
 | `MAESTRO_ACCOUNTABLE` | The `prn-h-…` of the human answerable for acts by a **machine** principal (an agent over the MCP, a pipeline with an admin credential). **No default**: without it a machine actor's act is refused and the refusal logged. |
+| `APPROVAL_ANSWER_CLIENTS` | The client id(s), comma-separated, whose person's tokens may approve or refuse an approval request — the console's. A person's access token names its client in the `azp` claim; a token of any other client, one naming none, and every machine token is refused with `403`. **No default**: unset, no request can be answered, and the service logs a warning at start. Making, reading and listing requests do not depend on it. |
 | `MAESTRO_CONSEQUENCE_CLASS` | The consequence class every event carries. Default `c1`. |
 | `RECORD_SINK` | `local` (default) relays the outbox on an interval into `RECORD_ARCHIVE_DIR` with in-process delivery — a laptop's spine; `s3` into `ARCHIVE_BUCKET` / `ARCHIVE_PREFIX` / `EVENTS_TOPIC_ARN` (the spine module's outputs); `off` writes the outbox and leaves it to the scheduled relay Lambda. |
 | `RECORD_ARCHIVE_DIR` | The filesystem archive for `local`. Default `./archive` (gitignored); `spine-verify ./archive --workspace ws-identity-dev` reads it with the service off. |

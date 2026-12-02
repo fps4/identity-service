@@ -49,7 +49,9 @@ variable "environment" {
     (ADR-0022): MAESTRO_WORKSPACE_ID (this deployment's workspace on maestro's record, `ws-<realm
     slug>`; the service defaults to ws-identity-dev, which no tenant should keep), MAESTRO_ACCOUNTABLE
     (the `prn-h-…` of the human answerable for machine actors' acts; without it an agent or a pipeline
-    acting through the management plane is refused) and MAESTRO_CONSEQUENCE_CLASS (`c1` by default).
+    acting through the management plane is refused), MAESTRO_CONSEQUENCE_CLASS (`c1` by default) and
+    APPROVAL_ANSWER_CLIENTS (the client id(s), comma-separated, whose person's tokens approve or refuse an
+    approval request — the console's; without it none can be answered).
     The module sets NODE_ENV, LOG_PRETTY, AUTH_JWT_ISSUER and GOOGLE_REDIRECT_URI itself (the last
     two from the issuer), TABLE_NAME (its own table), RECORD_SINK=off on the service (the relay
     function drains the outbox; the service relays nothing in-process) and the Web Adapter's own

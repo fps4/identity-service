@@ -8,8 +8,12 @@
  *   POST /                machine only — makes a request            201 · 400 · 401 · 403
  *   GET  /?state=pending  person only — the requests naming them    200 · 400 · 401 · 403
  *   GET  /:id             the requester or the approver             200 · 401 · 403 · 404 (anyone else)
- *   POST /:id/approve     the approver only, with their own token   200 · 401 · 403 · 404 · 409
- *   POST /:id/refuse      the approver only, with their own token   200 · 401 · 403 · 404 · 409
+ *   POST /:id/approve     the approver only, from the console       200 · 401 · 403 · 404 · 409
+ *   POST /:id/refuse      the approver only, from the console       200 · 401 · 403 · 404 · 409
+ *
+ * "From the console" is the approver's own token, issued to a client named in `APPROVAL_ANSWER_CLIENTS`
+ * (the token's `azp`): a token of another client, one that names no client, a machine token, or no client
+ * configured at all is 403 and nothing is written. Reading and listing take a person's token of any client.
  *
  * The rules are `services/approvals.ts`; this file only reads the token, calls them and maps a refusal to
  * its status. Every answer is `Cache-Control: no-store`.
@@ -27,6 +31,8 @@ export interface ApprovalRouterDependencies {
   verifyToken: (token: string) => Promise<JWTPayload>;
   /** maestro's record (ADR-0022): every move of a request is an event. */
   record: RecordConfig;
+  /** The clients whose person's tokens answer a request; `APPROVAL_ANSWER_CLIENTS` when absent. */
+  answerClients?: readonly string[];
   now?: () => Date;
   /** Built from `store` and `record` when absent. */
   service?: ApprovalService;
@@ -37,7 +43,7 @@ const APPROVAL_ID = /^apr-[0-9a-z]{1,64}$/;
 
 export function createApprovalRouter(deps: ApprovalRouterDependencies) {
   const router = express.Router();
-  const service = deps.service ?? createApprovalService({ store: deps.store, record: deps.record, now: deps.now, logger });
+  const service = deps.service ?? createApprovalService({ store: deps.store, record: deps.record, answerClients: deps.answerClients, now: deps.now, logger });
 
   /** The caller the bearer token names; 401 for no token or one this service cannot verify, 403 for one that names nobody who may use this surface. */
   async function caller(req: Request): Promise<Caller> {
