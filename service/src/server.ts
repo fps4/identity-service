@@ -11,6 +11,7 @@ import oauthRoutes from './routes/oauth-routes.js';
 import adminRoutes from './routes/admin-routes.js';
 import { createMeRouter } from './routes/me-routes.js';
 import { createApprovalRouter } from './routes/approval-routes.js';
+import { warnIfNoAnswerClients } from './services/approvals.js';
 import { verifyOwnToken } from './core/own-token.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
@@ -118,6 +119,8 @@ async function bootstrap() {
   if (!CONFIG.record.accountable) {
     logger.warn('record: MAESTRO_ACCOUNTABLE is not set; acts by a machine principal (an agent or a workload with an admin token) will be refused until a human is named as answerable for them');
   }
+
+  warnIfNoAnswerClients(logger);
 
   let server: Server;
 

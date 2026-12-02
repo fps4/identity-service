@@ -13,7 +13,7 @@ It is a standalone TypeScript service, a headless SDK, and an optional React UI 
 It issues two kinds of JWT, both RS256-signed and verifiable via a published JWKS:
 
 - **Machine tokens** — `client_credentials` grant; claims `cid` / `sid` / `scope`.
-- **User identity tokens** — Google SSO via OIDC Authorization Code + PKCE (RQ-0001) **or** a local
+- **User identity tokens** (they name the client they were issued to in `azp`) — Google SSO via OIDC Authorization Code + PKCE (RQ-0001) **or** a local
   email/password IdP (RQ-0002); claims `email` + a stable `sub` + `iss` + a consumer-bound `aud` +
   `exp`/`iat`, plus an optional **`roles`** array — the user's **app-scoped** roles for that `aud`, from
   their assignment (ADR-0019), which consumers map to permissions (identity-service asserts roles but does

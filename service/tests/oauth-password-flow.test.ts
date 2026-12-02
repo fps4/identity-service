@@ -126,6 +126,19 @@ describe('Local password IdP — login (RQ-0002)', () => {
     expect(token.refreshToken).toBeTruthy();
   });
 
+  it('US-0294 AC-7: the access token names the client it was issued to in a signed azp claim, on the password grant and on a refresh, and never carries cid', async () => {
+    const publicKey = await importSPKI(signingPublicPem, 'RS256');
+    const claims = async (accessToken: string) =>
+      (await jwtVerify(accessToken, publicKey, { issuer: CONFIG.auth.jwtIssuer, audience: 'maestro-workspace', currentDate: fixedNow })).payload;
+    const token = await server.issuePasswordToken({ username: 'reviewer@fps4.test', password, clientId: 'client-local' });
+    const issued = await claims(token.accessToken);
+    expect(issued.azp).toBe('client-local');
+    expect(issued).not.toHaveProperty('cid');
+    const refreshed = await claims((await server.refreshUserToken({ refreshToken: token.refreshToken, clientId: 'client-local' })).accessToken);
+    expect(refreshed.azp).toBe('client-local');
+    expect(refreshed).not.toHaveProperty('cid');
+  });
+
   it('carries the person\'s name as the name claim, and no claim for a person with none', async () => {
     const publicKey = await importSPKI(signingPublicPem, 'RS256');
     const claims = async () => {

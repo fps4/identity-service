@@ -6,8 +6,10 @@
  * Who may do what:
  *  - a MACHINE (a `client_credentials` credential that is a registered agent or workload principal) makes
  *    requests and reads its own; a person's token never makes one;
- *  - a PERSON lists, reads and answers the requests that name them as approver; a machine token never
- *    answers one;
+ *  - a PERSON lists and reads the requests that name them as approver, with a token of any client; they
+ *    answer one only with a token issued to the console's client (`APPROVAL_ANSWER_CLIENTS`, read from the
+ *    token's `azp`) — a token of another client (an MCP bridge's, a CLI's) or one that names none is refused
+ *    — and a machine token never answers one;
  *  - anyone else who asks for a request by id is told it does not exist.
  *
  * A request moves once, from `pending` to exactly one of `approved`, `refused`, `expired`, by a conditional
@@ -52,7 +54,7 @@ const fail = (status: number, message: string): ApprovalError =>
 /** Who a verified token names, once resolved against this realm's registry. */
 export type Caller =
   | { kind: 'machine'; principalId: string; principalKind: 'agent' | 'workload'; clientId: string; clientName: string; subject?: string }
-  | { kind: 'person'; principalId: string; userId: string; subject: string };
+  | { kind: 'person'; principalId: string; userId: string; subject: string; /** The client the token was issued to (`azp`); absent on a token issued before the claim existed. */ clientId?: string };
 
 /** An approval as the API shows it (snake_case, like the rest of the contract). */
 export interface ApprovalView {
@@ -143,6 +145,8 @@ export interface ApprovalServiceDependencies {
   store: Store;
   /** maestro's record (ADR-0022): every move of a request is an event, so the service does not run without it. */
   record: RecordConfig;
+  /** The clients whose person's tokens answer a request; `CONFIG.approvals.answerClients` when absent. */
+  answerClients?: readonly string[];
   now?: () => Date;
   logger?: Logger;
 }
@@ -153,6 +157,7 @@ export function createApprovalService(deps: ApprovalServiceDependencies) {
   const { store, record, logger } = deps;
   const now = deps.now ?? (() => new Date());
   const limits = CONFIG.approvals;
+  const answerClients = deps.answerClients ?? limits.answerClients;
 
   /**
    * The caller a verified token names: a machine credential that is a registered principal, or a person
@@ -180,7 +185,13 @@ export function createApprovalService(deps: ApprovalServiceDependencies) {
     const user = await store.users.getBySubject(claims.sub);
     if (!user || user.status === 'disabled') throw fail(403, 'The token names no active user of this realm');
     const principal = await ensureUserPrincipal(store, user);
-    return { kind: 'person', principalId: principal.id, userId: user._id, subject: claims.sub };
+    return {
+      kind: 'person',
+      principalId: principal.id,
+      userId: user._id,
+      subject: claims.sub,
+      ...(typeof claims.azp === 'string' && claims.azp !== '' ? { clientId: claims.azp } : {})
+    };
   }
 
   /** The services this realm knows: every application's audience and every resource it owns. */
@@ -429,11 +440,29 @@ export function createApprovalService(deps: ApprovalServiceDependencies) {
   }
 
   /**
-   * Approve or refuse (AC-5): the approver's own act, in the `self` seat, once. A second answer or one
-   * after expiry is 409; one from anyone else is 403 — a machine token included — and changes nothing.
+   * Approve or refuse (AC-5): the approver's own act, in the `self` seat, once, from the console only. A
+   * second answer or one after expiry is 409; one from anyone else is 403 — a machine token included — and
+   * changes nothing. Who may answer is checked before the request is read, so a refusal of that kind writes
+   * nothing, tells nothing about whether the request exists, and is not a move of the request (ADR-0063 §7):
+   * it is a warning in the service log, naming the principal, the request and the token's client.
    */
   async function answer(caller: Caller, id: string, outcome: 'approved' | 'refused'): Promise<ApprovalView> {
-    if (caller.kind !== 'person') throw fail(403, 'Only the person named as approver answers a request, with their own token');
+    const refuseAnswer = (message: string): never => {
+      logger?.warn(
+        { principal: caller.principalId, approval: id, client: caller.clientId ?? null },
+        `approvals: an answer was refused: ${message}`
+      );
+      throw fail(403, message);
+    };
+    if (answerClients.length === 0) {
+      return refuseAnswer('No console client is configured, so no request can be answered: set APPROVAL_ANSWER_CLIENTS to the console\'s client id');
+    }
+    if (caller.kind !== 'person') {
+      return refuseAnswer('An agent or a service never answers a request, only the person it names');
+    }
+    if (!caller.clientId || !answerClients.includes(caller.clientId)) {
+      return refuseAnswer('A request is answered only from the console, with the token the console signed you in with');
+    }
     const found = await store.approvals.get(id);
     if (!found) throw fail(404, `No approval request '${shown(id)}'`);
     if (found.approver.principalId !== caller.principalId) throw fail(403, 'This request names another person as approver');
@@ -474,3 +503,10 @@ export function createApprovalService(deps: ApprovalServiceDependencies) {
 }
 
 export type ApprovalService = ReturnType<typeof createApprovalService>;
+
+/** The start-up warning for an unset `APPROVAL_ANSWER_CLIENTS` (as for an unset `MAESTRO_ACCOUNTABLE`); true when it warned. */
+export function warnIfNoAnswerClients(log: Pick<Logger, 'warn'>, answerClients: readonly string[] = CONFIG.approvals.answerClients): boolean {
+  if (answerClients.length > 0) return false;
+  log.warn('approvals: APPROVAL_ANSWER_CLIENTS is not set; no approval request can be approved or refused until it names the console\'s client (requests can still be made, read and listed)');
+  return true;
+}

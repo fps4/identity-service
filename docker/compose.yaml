@@ -107,6 +107,7 @@ services:
       # maestro's record (ADR-0022): this realm's workspace, and the laptop's sink.
       MAESTRO_WORKSPACE_ID: ${MAESTRO_WORKSPACE_ID:-ws-identity-dev}
       MAESTRO_ACCOUNTABLE: ${MAESTRO_ACCOUNTABLE:-}
+      APPROVAL_ANSWER_CLIENTS: ${APPROVAL_ANSWER_CLIENTS:-}
       RECORD_SINK: ${RECORD_SINK:-local}
       RECORD_ARCHIVE_DIR: ${RECORD_ARCHIVE_DIR:-/app/archive}
       LOG_LEVEL: ${LOG_LEVEL:-info}

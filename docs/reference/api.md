@@ -141,6 +141,7 @@ The token also carries the person's **maestro principal**
 |---|---|
 | `prn` | the user's maestro principal id — `prn-h-…`, minted by identity-service when the user was created (backfilled on first use for older accounts) and stable for life, whichever IdP asserted the `sub`. This is the id maestro's record names; a consumer that keeps a principal registry should key it on `prn`, not on `(iss, sub)` |
 | `principal_kind` | always `human` on a user token |
+| `azp` | the id of the client the token was issued to (OIDC's authorized party), on every grant that issues a user token (authorization code, password, refresh). A service can tell the console's token from an MCP bridge's by it: `POST /v1/approvals/{id}/approve` and `…/refuse` answer only a token whose `azp` is one of `APPROVAL_ANSWER_CLIENTS`. `azp` says which client the token was issued to, not who holds it: on the password grant a public client is not authenticated, so anyone with the person's password can name it and get a token that answers — name in `APPROVAL_ANSWER_CLIENTS` a client only the console can obtain tokens for (`authorization_code`, redirect URIs on the console's origin, is the strong form; a client that allows the password grant narrows the check to "whoever holds the person's password"), and a token issued to another client (a bridge, a CLI) never answers. A user token never carries `cid` (that marks a machine token); a token issued before the claim existed names no client |
 | `name` | what the person is called, when they have set one with `PUT /v1/me` (maestro ADR-0062 §2); a person with none has a token with no `name` claim. Carried by every grant that issues a user token, and re-read at every refresh, so a changed name reaches the next token |
 
 Oversight level is **never** a token claim — a consumer reads it from seat occupancy at the act, so a
@@ -474,8 +475,8 @@ Errors: `400` any act short of a field, no acts or more than 50, an unknown `aud
 
 ### `POST /v1/approvals/{id}/approve` and `POST /v1/approvals/{id}/refuse`
 
-- **Who**: the approver, with their own token. No body. Answers the whole request as above, `approved` or `refused`, with `answered.by` and `answered.at`. A request is answered once.
-- Errors: `401`; `403` anyone else — another person, the requester, any machine token — and a token naming no active user; `404` no such request; `409` the request is no longer pending: answered already, or expired (an answer at or after `expires_at` is too late). Nothing changes on a refusal.
+- **Who**: the approver, with their own token issued to the console's client — its `azp` claim is one of `APPROVAL_ANSWER_CLIENTS`. No body. Answers the whole request as above, `approved` or `refused`, with `answered.by` and `answered.at`. A request is answered once.
+- Errors: `401`; `403` (each with an `error_description` saying why, checked before the request is read, so nothing is written and the request stays `pending`): no console client configured (names `APPROVAL_ANSWER_CLIENTS`), a machine token of any client (an agent or a service never answers), a person's token issued to any other client or naming none (a request is answered only from the console), anyone else than the approver, and a token naming no active user; `404` no such request; `409` the request is no longer pending: answered already, or expired (an answer at or after `expires_at` is too late). Nothing changes on a refusal.
 
 ---
 
