@@ -3,8 +3,9 @@
  * principal's id, the email of the user it is bound to, and nothing else about them. work-service asks it
  * to find the person in Slack. The route is `routes/principal-routes.ts`; this is the rule.
  *
- * Why a reason is answered instead of an email: a principal that is not a person, one that was retired, one
- * that was suspended and one whose user has no email each have a code the caller can act on. An id this
+ * Why a reason is answered instead of an email: a principal that is not a person, one that was retired and one
+ * whose user has no email each have a code the caller can act on; a suspended one has its own here, which the
+ * route records in the audit entry but answers as `no_email`. An id this
  * realm never minted is answered as `no_email` — the narrowest reading of "unknown", which does not tell a
  * granted caller which ids exist. Nothing here writes: a read is not an act on the registry (ADR-0022), and
  * the audit entry is the route's.

@@ -432,6 +432,11 @@ uses it to find a person in Slack (maestro ADR-0073 §1). It is not part of the 
   **`principals:read_email`**, for a client that still holds that scope on its record — a client that has lost it
   is refused with a token minted earlier. `admin`, `admin:users` and every other scope do **not** stand in for
   it. A person's token is refused, whatever it carries.
+- **The audience**: the token's `aud` must include this service's principals audience
+  (`PRINCIPAL_EMAIL_AUDIENCE`, default `<AUTH_JWT_ISSUER>/principals`), so a token minted for another service
+  cannot be replayed here. A caller asks for it with the `resource` parameter of
+  [`grant_type=client_credentials`](#grant_typeclient_credentials), naming that value, and the value must be in
+  the `resources` registry of the credential's application.
 - **The grant** is the scope on the client: a seeded or created credential lists `principals:read_email` in its
   `scopes` (see [tenant-config](../guides/tenant-config.md#granting-a-service-the-right-to-read-a-persons-email)).
   No other client's scopes change.
@@ -447,10 +452,10 @@ Authorization: Bearer eyJ…
 ### Errors
 
 - `401 unauthorized` – no bearer token, or one this service cannot verify.
-- `403 forbidden` – a person's token, or a machine token without the scope (or whose client no longer holds it). The answer names no principal.
+- `403 forbidden` – a person's token, or a machine token without the scope (or whose client no longer holds it) or without the audience. The answer names no principal.
 - `404` – and no other data. `error` says why: `not_human` (an agent's or a workload's principal), `retired`
-  (the person was deleted), `suspended` (the person is disabled), `no_email` (the user holds no email — and an
-  id this service never minted, or one that is not a principal id at all, which is not told apart from it).
+  (the person was deleted), `no_email` (the user holds no email — and an id this service never minted, one
+  that is not a principal id at all, and a suspended (disabled) person, none of which is told apart from it).
 - `429 slow_down` – with `Retry-After`. Per client IP and deployment-wide before the token check
   (`PRINCIPAL_EMAIL_REQUESTS_PER_IP_PER_MINUTE`, default 60; `PRINCIPAL_EMAIL_REQUESTS_GLOBAL_PER_MINUTE`,
   default 600), and per client after it (`PRINCIPAL_EMAIL_REQUESTS_PER_CLIENT_PER_MINUTE`, default 30).
@@ -460,7 +465,7 @@ Authorization: Bearer eyJ…
 
 Every answered read (`200` and `404`) is one entry in the audit log before it is answered: `action`
 `principal.readEmail`, `principalClientId` the asking client, `meta.askedBy` the asking client's principal id,
-`targetType` `principal` and `targetId` the principal asked about, `status`, and for a `404` `meta.reason`.
+`targetType` `principal` and `targetId` the principal asked about, `status`, and for a `404` `meta.reason` — the true one, so a suspended person is recorded `suspended` though answered `no_email`.
 The email is never in it. A refused call (`401`, `403`, `429`) writes no entry. The id is put in the entry only
 when it has the shape of a principal id, so what a caller typed never reaches the log.
 

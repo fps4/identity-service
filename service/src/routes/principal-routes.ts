@@ -5,8 +5,8 @@
  *
  *   200  { email }                                   the principal is a human bound to a user with an email
  *   401  unauthorized                                no bearer token, or one this service cannot verify
- *   403  forbidden                                   a person's token, or a machine token without the scope
- *   404  not_human | retired | suspended | no_email  and no other data (an id never minted is `no_email`)
+ *   403  forbidden                                   a person's token, or a machine token without the scope or the audience
+ *   404  not_human | retired | no_email              and no other data (an id never minted, and a suspended person, are `no_email`)
  *   429  slow_down                                   per IP and deployment-wide before the token check, per client after
  *   500  server_error                                the audit entry could not be written: no email is answered
  *
@@ -27,6 +27,8 @@ export interface PrincipalRouterDependencies {
   store: Store;
   verifyToken: (token: string) => Promise<JWTPayload>;
   now?: () => Date;
+  /** The audience a token must carry; `CONFIG.principals.audience` when absent. */
+  audience?: string;
   /** Defaults to `CONFIG.principals.rateLimit`. */
   rateLimit?: { perIpPerMinute: number; globalPerMinute: number; perClientPerMinute: number };
 }
@@ -34,7 +36,6 @@ export interface PrincipalRouterDependencies {
 const REASON_TEXT = {
   not_human: 'The principal is not a person',
   retired: 'The principal is retired',
-  suspended: 'The principal is suspended',
   no_email: 'No email is held for the principal'
 } as const;
 
@@ -48,6 +49,7 @@ export function createPrincipalRouter(deps: PrincipalRouterDependencies) {
   const router = express.Router();
   const now = deps.now ?? (() => new Date());
   const limits = deps.rateLimit ?? CONFIG.principals.rateLimit;
+  const audience = deps.audience ?? CONFIG.principals.audience;
 
   // Before the token check, as the management plane's is: the signature check is the cost worth bounding.
   router.use(createRateLimiter({ limit: limits.perIpPerMinute, globalLimit: limits.globalPerMinute }));
@@ -70,8 +72,10 @@ export function createPrincipalRouter(deps: PrincipalRouterDependencies) {
       }
       // A machine token names its client (`cid`); a person's token never does.
       const cid = typeof claims.cid === 'string' ? claims.cid : undefined;
-      const denied = () => refuse(res, 403, 'forbidden', `Requires a client-credentials token with scope '${PRINCIPAL_EMAIL_SCOPE}'`);
-      if (!cid || !scopesOf(claims.scope).includes(PRINCIPAL_EMAIL_SCOPE)) return void denied();
+      const denied = () => refuse(res, 403, 'forbidden', `Requires a client-credentials token with scope '${PRINCIPAL_EMAIL_SCOPE}' and this service's principals audience`);
+      // Audience-bound: a token minted for another service is not replayed here, whatever scope it holds.
+      const auds = Array.isArray(claims.aud) ? claims.aud : claims.aud ? [claims.aud] : [];
+      if (!cid || !auds.includes(audience) || !scopesOf(claims.scope).includes(PRINCIPAL_EMAIL_SCOPE)) return void denied();
       const client = await deps.store.clients.get(cid);
       if (!client || !(client.scopes ?? []).includes(PRINCIPAL_EMAIL_SCOPE)) return void denied();
       res.locals.askingClient = cid;
@@ -108,7 +112,9 @@ export function createPrincipalRouter(deps: PrincipalRouterDependencies) {
         meta: { askedBy: res.locals.askingPrincipal, ...('reason' in read ? { reason: read.reason } : {}) }
       });
       if ('email' in read) return res.status(200).json({ email: read.email });
-      return res.status(404).json({ error: read.reason, error_description: REASON_TEXT[read.reason] });
+      // The caller is told less than the entry: a suspended person answers as one with no email.
+      const code = read.reason === 'suspended' ? 'no_email' : read.reason;
+      return res.status(404).json({ error: code, error_description: REASON_TEXT[code] });
     } catch (err) {
       logger.error({ err }, 'principals: read failed');
       return res.status(500).json({ error: 'server_error', error_description: 'Internal Server Error' });

@@ -14,7 +14,8 @@ const { privateKey: testPrivateKeyPem, publicKey: testPublicKeyPem } = generateK
 const testJwk = createPublicKey(testPublicKeyPem).export({ format: 'jwk' }) as Record<string, string>;
 
 vi.mock('../src/utils/key-store.js', () => ({
-  listPublicKeys: vi.fn(async () => [{ kid: 'test-kid', kty: 'RSA', alg: 'RS256', use: 'sig', n: testJwk.n, e: testJwk.e }])
+  listPublicKeys: vi.fn(async () => [{ kid: 'test-kid', kty: 'RSA', alg: 'RS256', use: 'sig', n: testJwk.n, e: testJwk.e }]),
+  getActiveKeyPair: vi.fn(async () => ({ kid: 'test-kid', privateKeyPem: testPrivateKeyPem, publicKeyPem: testPublicKeyPem }))
 }));
 
 import { CONFIG } from '../src/config.js';
@@ -23,6 +24,8 @@ import { createPrincipalRouter } from '../src/routes/principal-routes.js';
 import { PRINCIPAL_EMAIL_SCOPE } from '../src/services/principal-email.js';
 import { Transaction } from '../src/db/index.js';
 import { ensureClientPrincipal, ensureUserPrincipal } from '../src/record/index.js';
+import { createOAuthServer } from '../src/oauth/server.js';
+import { hashSecret } from '../src/utils/hash.js';
 import { fixtures } from './helpers/fixtures.js';
 import { testStore, type TestStore } from './helpers/store.js';
 
@@ -46,11 +49,11 @@ describe('GET /principals/{prn}/email', () => {
   let readerPrn: string; // the granted client's own principal id
   let limits = { perIpPerMinute: 1000, globalPerMinute: 1000, perClientPerMinute: 1000 };
 
-  const sign = (claims: Record<string, unknown>, issuer = CONFIG.auth.jwtIssuer) =>
+  const sign = (claims: Record<string, unknown>, issuer = CONFIG.auth.jwtIssuer, audience: string | string[] = CONFIG.principals.audience) =>
     new SignJWT(claims)
       .setProtectedHeader({ alg: 'RS256', kid: 'test-kid', typ: 'JWT' })
       .setIssuer(issuer)
-      .setAudience('demo-identity')
+      .setAudience(audience)
       .setIssuedAt()
       .setExpirationTime('5m')
       .sign(createPrivateKey(testPrivateKeyPem));
@@ -119,6 +122,17 @@ describe('GET /principals/{prn}/email', () => {
     expect((await get(ada, token)).status).toBe(403);
   });
 
+  it('AC-1: a caller gets a token this route reads by asking the token endpoint for the principals audience as the resource', async () => {
+    await db.store.applications.update('ops', { resources: [CONFIG.principals.audience] });
+    await fixtures.client(db.store, { _id: 'minted', applicationId: 'ops', name: 'Minted', isConfidential: true, secretHash: hashSecret('demo-secret'), grantTypes: ['client_credentials'], scopes: [PRINCIPAL_EMAIL_SCOPE, 'demo:other'] });
+    const oauth = createOAuthServer({ store: db.store, logger: { info: () => {}, error: () => {} } as never });
+    const ask = (extra: Record<string, unknown>) => oauth.issueClientCredentialsToken({ clientId: 'minted', clientSecret: 'demo-secret', scope: [PRINCIPAL_EMAIL_SCOPE], ...extra });
+
+    expect((await get(ada, (await ask({ resource: CONFIG.principals.audience })).accessToken)).status).toBe(200);
+    // Without the resource the token carries the application's own audience, and is refused here.
+    expect((await get(ada, (await ask({})).accessToken)).status).toBe(403);
+  });
+
   // ---------------------------------------------------------------------------------------------
   describe('AC-2: who is refused, and with what', () => {
     const naming = (body: unknown) => JSON.stringify(body);
@@ -156,6 +170,21 @@ describe('GET /principals/{prn}/email', () => {
       expect((await get(ada, await sign({ sub: 'user-ada', prn: ada, email: ADA_EMAIL }))).status).toBe(403);
       expect((await get(ada, await sign({ sub: 'user-ada', prn: ada, scope: PRINCIPAL_EMAIL_SCOPE }))).status).toBe(403);
       expect((await get(ada, await sign({ sub: 'user-ada', prn: ada, roles: ['platform_admin'] }))).status).toBe(403);
+    });
+
+    it('a token of another audience is 403, though it holds the scope: a token minted for another service is not replayed here', async () => {
+      for (const aud of ['demo-specs', 'identity-service-clients', CONFIG.mcp.resourceUrl, ['demo-specs', `${CONFIG.principals.audience}-x`]]) {
+        const res = await get(ada, await sign({ cid: 'reader', sub: 'reader', prn: readerPrn, scope: PRINCIPAL_EMAIL_SCOPE }, CONFIG.auth.jwtIssuer, aud));
+        expect(res.status).toBe(403);
+        const body = await res.json();
+        expect(body).toMatchObject({ error: 'forbidden' });
+        expect(JSON.stringify(body)).not.toContain(ada);
+      }
+    });
+
+    it('a token whose audience list includes this service\'s principals audience is read', async () => {
+      const res = await get(ada, await sign({ cid: 'reader', sub: 'reader', prn: readerPrn, scope: PRINCIPAL_EMAIL_SCOPE }, CONFIG.auth.jwtIssuer, ['demo-specs', CONFIG.principals.audience]));
+      expect(res.status).toBe(200);
     });
 
     it('a token naming a client this service does not hold is 403', async () => {
@@ -197,7 +226,11 @@ describe('GET /principals/{prn}/email', () => {
       vi.spyOn(db.store.users, 'get').mockResolvedValue(null);
       await expectRefusal(ada, 'no_email');
     });
-    it('a suspended person is refused: suspended, and no email', () => expectRefusal(off, 'suspended'));
+    it('a suspended person answers no_email, as an unknown one does; the audit entry keeps the true reason', async () => {
+      await expectRefusal(off, 'no_email');
+      const [entry] = await audits();
+      expect(entry).toMatchObject({ targetId: off, status: 404, meta: { reason: 'suspended' } });
+    });
     it('an id this realm never minted is no_email: it is not told apart from a person with none', () => expectRefusal('prn-h-0000000000000000', 'no_email'));
     it('something that is no principal id is no_email too, and is not looked up', () => expectRefusal('wrk-12', 'no_email'));
   });
