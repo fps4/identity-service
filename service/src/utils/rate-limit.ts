@@ -36,6 +36,8 @@ export interface RateLimiterOptions {
   /** Max requests across ALL keys within the window — the spoof-proof ceiling. */
   globalLimit: number;
   windowMs?: number;
+  /** What a request is counted under; the client IP when absent. A caller already authenticated can be counted by its client. */
+  key?: (req: Request, res: Response) => string;
   /** Injectable clock; tests drive the window without waiting on real time. */
   now?: () => number;
 }
@@ -75,7 +77,7 @@ export function createRateLimiter(opts: RateLimiterOptions) {
       return reject(res, global[0], at);
     }
 
-    const key = extractClientMeta(req).ip || 'unknown';
+    const key = (opts.key ? opts.key(req, res) : extractClientMeta(req).ip) || 'unknown';
     let times = prune(hits.get(key) ?? [], cutoff);
     if (times.length >= opts.limit) {
       return reject(res, times[0], at);

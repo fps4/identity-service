@@ -11,6 +11,7 @@ import oauthRoutes from './routes/oauth-routes.js';
 import adminRoutes from './routes/admin-routes.js';
 import { createMeRouter } from './routes/me-routes.js';
 import { createApprovalRouter } from './routes/approval-routes.js';
+import { createPrincipalRouter } from './routes/principal-routes.js';
 import { warnIfNoAnswerClients } from './services/approvals.js';
 import { verifyOwnToken } from './core/own-token.js';
 import passwordRoutes from './routes/password-routes.js';
@@ -82,6 +83,8 @@ async function bootstrap() {
   // with their own token. Also before the legacy `/v1` router.
   app.use('/v1/approvals', createApprovalRouter({ store, verifyToken: verifyOwnToken, record: recordConfig }));
   app.use('/v1', sessionRoutes);
+  // A service granted `principals:read_email` reads one person's email by principal id (maestro US-0283).
+  app.use('/principals', createPrincipalRouter({ store, verifyToken: verifyOwnToken }));
   // The set-password page a link opens (services/password-links.ts): first-party, server-rendered.
   app.use(passwordRoutes);
 

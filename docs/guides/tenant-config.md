@@ -52,6 +52,8 @@ What used to live on a per-tenant `oauth` block is now deployment configuration.
 | `oauth.limits.clientCap` | `OAUTH_MAX_CLIENTS` | Deployment-wide cap on registered clients (default 50). |
 | — (new) | `ADMIN_API_REQUESTS_PER_MINUTE` / `ADMIN_API_REQUESTS_GLOBAL_PER_MINUTE` | Abuse guard on the **management plane** (`/admin/v1` and the MCP HTTP endpoint): per client IP (default 300) and deployment-wide (default 3000). Over budget returns `429 slow_down` with `Retry-After`. It runs **before** the admin-token check, so it bounds the RS256 verification an unauthenticated flood would otherwise buy for free; it is a spend guard, not an authorization control. |
 
+| — (new) | `PRINCIPAL_EMAIL_REQUESTS_PER_IP_PER_MINUTE` / `…_GLOBAL_PER_MINUTE` / `…_PER_CLIENT_PER_MINUTE` | Abuse guard on [`GET /principals/{prn}/email`](../reference/api.md#get-principalsprnemail--a-persons-email-for-a-service-granted-it): per client IP (default 60) and deployment-wide (default 600) before the token check, and per client (default 30) after it. |
+
 The Google app credentials and the issuer are service-level, **never** per-consumer:
 
 ```
@@ -112,6 +114,27 @@ db.oauth_clients.insertOne({
   `isConfidential` may be `false` with no secret.
 - The token `aud` is the **application's** `audience`; a credential may set an `audience` **override** (e.g.
   a product runtime reporting to `maestro-workspace`).
+
+### Granting a service the right to read a person's email
+
+[`GET /principals/{prn}/email`](../reference/api.md#get-principalsprnemail--a-persons-email-for-a-service-granted-it)
+answers one person's email to a `client_credentials` client whose `scopes` hold **`principals:read_email`**.
+The grant is that string on the credential, and it is checked against the client's record on every call, so
+removing it from the credential ends the access at once, whatever tokens are still unexpired. Seeding it
+changes only the credential that lists it; the seed reconciles `scopes` on every run, so a credential that
+should lose the scope loses it from the file.
+
+```yaml
+      - id: demo-notifier
+        name: Demo Notifier
+        grantTypes: [client_credentials]
+        scopes: [principals:read_email]   # the one read of a person's email; nothing else about them
+        isConfidential: true
+```
+
+A token carries every scope its client holds unless the caller asks for fewer (`scope=principals:read_email`),
+so give the scope to a credential of its own, or have the service ask for it by name. `admin` and
+`admin:users` never stand in for it.
 
 ### Onboarding a product, end to end (ADR-0021)
 
