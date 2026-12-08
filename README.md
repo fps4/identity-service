@@ -71,6 +71,7 @@ The service listens on `PORT` (default `7305`). Health check at `GET /health`.
 - `POST /v1/sessions` – persist session, issue legacy session JWT (in migration).
 - `PATCH /v1/sessions/:sessionId` – attach contact identifiers or cookie context.
 - `/v1/approvals` – **approval requests** (maestro ADR-0063): a machine credential asks a named person to authorise acts; the person approves or refuses with their own token. See [Approval requests](#approval-requests).
+- `GET /principals/:prn/email` – a person's **email** and nothing else, to a service whose client holds the scope `principals:read_email` (maestro US-0283). See `docs/reference/api.md`.
 - `/admin/v1/*` – the authenticated **management plane** (ADR-0007): **applications** (their role catalogues, members, and credentials — ADR-0020), **credentials** (OAuth clients under an application), users, **assignments** (user↔app entitlements — ADR-0019), invites, signing keys, stats, and audit. Network-restricted, scoped per actor, append-only audited. The same operations are exposed to agents over an **MCP server** (`npm run mcp`).
 - See `docs/reference/api.md` for full payloads and responses.
 

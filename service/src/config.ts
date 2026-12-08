@@ -107,6 +107,21 @@ export const CONFIG = {
       globalPerMinute: toNumber(process.env.ADMIN_API_REQUESTS_GLOBAL_PER_MINUTE, 3000)
     }
   },
+  // `GET /principals/{prn}/email` (maestro US-0283): the one read of a person's email a service may make.
+  // Ceilings on abuse and on one client's reading, not a throttle a working caller should feel: work-service
+  // asks for an email when it opens an incident's channel, a few times an hour. The per-IP and global limits
+  // run before the token check (as the management plane's do); the per-client limit after it.
+  principals: {
+    // The audience a token must carry to read an email: a token minted for another service (or for this
+    // one's MCP endpoint) and replayed here is refused. A caller asks for it with the RFC 8707 `resource`
+    // parameter at /oauth2/token, which needs the value in its application's `resources` registry.
+    audience: process.env.PRINCIPAL_EMAIL_AUDIENCE || `${(process.env.AUTH_JWT_ISSUER || 'http://localhost:7305').replace(/\/+$/, '')}/principals`,
+    rateLimit: {
+      perIpPerMinute: toNumber(process.env.PRINCIPAL_EMAIL_REQUESTS_PER_IP_PER_MINUTE, 60),
+      globalPerMinute: toNumber(process.env.PRINCIPAL_EMAIL_REQUESTS_GLOBAL_PER_MINUTE, 600),
+      perClientPerMinute: toNumber(process.env.PRINCIPAL_EMAIL_REQUESTS_PER_CLIENT_PER_MINUTE, 30)
+    }
+  },
   // Remote MCP transport (ADR-0009 Phase 1): the management MCP server exposed in-process over MCP
   // Streamable HTTP as an OAuth-protected resource, so agents connect with a bearer admin token instead
   // of SSH+stdio. Same admin-auth + audit path as /admin/v1 and the stdio server. `resourceUrl` is the
