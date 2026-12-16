@@ -9,6 +9,7 @@
  *   PrincipalReinstated@1    it can act again (enabled, unlocked)
  *   PrincipalProfileChanged@1 a person changed a part of their own profile — which part, never its value
  *   SeatOccupancyChanged@1   a seat was granted to or revoked from a principal on an application
+ *   SessionsRevoked@1        an administrator ended a person's sign-ins, on one client or on all: which, and how many
  *   ApprovalRequested@1      a machine asked a named person to authorise acts (maestro ADR-0063)
  *   ApprovalAnswered@1       the person approved or refused the request
  *   ApprovalExpired@1        the request lapsed unanswered
@@ -72,6 +73,11 @@ const bodies = {
     change: z.enum(SEAT_CHANGES),
     oversight_level: z.enum(OVERSIGHT_LEVELS)
   }).strict(),
+  // The act's subject is the person; the body says whose sign-ins on which client and how many, never a session id.
+  SessionsRevoked: z.discriminatedUnion('scope', [
+    z.object({ scope: z.literal('client'), client: token, sessions: z.number().int().positive() }).strict(),
+    z.object({ scope: z.literal('all'), sessions: z.number().int().positive() }).strict()
+  ]),
   ApprovalRequested: z.object({ ...approval }).strict(),
   ApprovalAnswered: z.object({ ...approval, outcome: z.enum(['approved', 'refused']) }).strict(),
   ApprovalExpired: z.object({ ...approval, outcome: z.literal('expired') }).strict()

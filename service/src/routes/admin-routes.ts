@@ -236,6 +236,16 @@ router.post('/users/status', requireAdmin(ADMIN_SCOPES.users), async (req, res) 
   } catch (e) { handleError(res, e); }
 });
 
+/** End a person's sessions on one client, or on all (US-0382): the same act as the `revoke_sessions` tool. It writes its own audit entry in its transaction. */
+router.post('/users/sessions/revoke', requireAdmin(ADMIN_SCOPES.users), async (req, res) => {
+  try {
+    const { email, clientId } = req.body ?? {};
+    res.json(await adminService.revokeSessions({ email, clientId }, await actOf(req), {
+      clientId: req.admin?.clientId, subject: req.admin?.subject, method: req.method, path: req.originalUrl
+    }));
+  } catch (e) { handleError(res, e); }
+});
+
 router.post('/users/unlock', requireAdmin(ADMIN_SCOPES.users), async (req, res) => {
   try {
     const { email } = req.body ?? {};

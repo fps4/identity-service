@@ -76,7 +76,7 @@ describe('the three types and their bodies (ADR-0022 §3)', () => {
   it('are declared, versioned, and no more', () => {
     expect(RECORD_TYPE_NAMES.sort()).toEqual([
       'ApprovalAnswered', 'ApprovalExpired', 'ApprovalRequested',
-      'PrincipalProfileChanged', 'PrincipalRegistered', 'PrincipalReinstated', 'PrincipalSuspended', 'SeatOccupancyChanged'
+      'PrincipalProfileChanged', 'PrincipalRegistered', 'PrincipalReinstated', 'PrincipalSuspended', 'SeatOccupancyChanged', 'SessionsRevoked'
     ]);
     for (const name of RECORD_TYPE_NAMES) expect(RECORD_TYPES.has(typeKey(name, 1))).toBe(true);
   });

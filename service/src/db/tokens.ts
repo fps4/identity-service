@@ -41,6 +41,28 @@ export function tokens(db: Db) {
       return found ? getItem<OAuthTokenDocument>(db, tokenKey(found._id)) : null;
     },
 
+    /**
+     * The sessions refresh tokens issued since a moment belong to, for a person's subjects and optionally
+     * one client: a query of the refresh partition of `gsi2` (every refresh token issued in the window, the
+     * filter applied after the read). It finds an OAuth session made before sessions carried their client,
+     * which `sessions.listByPerson` cannot; once sessions older than that change have expired (at most the
+     * refresh lifetime) it finds nothing the index does not, and can go.
+     */
+    async sessionsOfPersonSince(since: Date, subjects: string[], clientId?: string): Promise<Array<{ sessionId: string; clientId: string }>> {
+      if (subjects.length === 0) return [];
+      const values: Record<string, unknown> = { ':pk': byType('refresh'), ':since': since.toISOString() };
+      subjects.forEach((s, i) => { values[`:s${i}`] = s; });
+      if (clientId) values[':client'] = clientId;
+      const rows = await queryAll<OAuthTokenDocument>(db, {
+        index: 'gsi2', keyCondition: '#pk = :pk AND #sk >= :since',
+        filter: `#subject IN (${subjects.map((_, i) => `:s${i}`).join(', ')})${clientId ? ' AND #clientId = :client' : ''}`,
+        names: { '#subject': 'subject', ...(clientId ? { '#clientId': 'clientId' } : {}) }, values
+      });
+      const seen = new Map<string, string>();
+      for (const row of rows) if (row.sessionId) seen.set(row.sessionId, row.clientId);
+      return [...seen].map(([sessionId, client]) => ({ sessionId, clientId: client }));
+    },
+
     setStatus: (id: string, status: OAuthTokenDocument['status']) => updateItem<OAuthTokenDocument>(db, tokenKey(id), { set: { status } }),
 
     /** Tokens of a type issued since a moment — the rate limit and the console's hour/day. */

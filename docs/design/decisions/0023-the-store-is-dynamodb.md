@@ -81,6 +81,7 @@ must be one of a kind and names its owner: written in the owner's transaction wi
 | `oauth_authorizations.loginToken`, `.googleState`, `.code` | three unique items — `unique#authorization_login`, `unique#authorization_state`, `unique#authorization_code` / `<handle>` → authorization id — each written in the same transaction as the handle it names, so the exchange that follows a redirect within the second reads its own write; the status is checked on the document |
 | `oauth_authorizations.expiresAt` TTL | the table's TTL on `expires_at`, on the authorization and its three unique items |
 | `oauth_authorizations.clientId`, `.status` | dropped: nothing queried them |
+| `sessions.(contactId, clientId)` | `gsi1`: `realm#session#person#<subject>` / `<clientId>#<id>` — a person's OAuth sessions, all or one client's (`revoke_sessions`); written with the session, absent on a legacy `/v1/sessions` session and on one made before sessions carried their client |
 | `sessions.status`, `.expiresAt` | dropped as indexes; a session is read by id and expires by the TTL |
 | `key_store.kid` unique | the key: `realm#key_store` / `<kid>`; the few keys are read whole and filtered in code |
 | `audit_logs.at`, `.principalClientId` | the key: `realm#audit_log` / `<uuidv7>` — time-ordered, so "the latest N" is one reverse key query; the principal index is dropped, nothing queried it |

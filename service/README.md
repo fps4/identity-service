@@ -76,7 +76,7 @@ owner of a value that must be one of a kind (an email, a code digest, a login ha
 - `application` – the first-class product objects (ADR-0020): `name`, default `audience`, and role catalogue; users are assigned to these.
 - `user` – local-credential + federated user accounts (unique email through `unique#email`; each linked identity through `unique#identity`; no `roles` field — ADR-0019).
 - `assignment` – user↔application entitlements, keyed `<userId>#<applicationId>`: app-scoped roles + status, gating token issuance (ADR-0019/0020); an application's members through `gsi1`.
-- `session` – session records, keyed by UUID; swept by the TTL.
+- `session` – session records, keyed by UUID; swept by the TTL. An OAuth session names its `clientId` and is also on `gsi1` (`realm#session#person#<subject>` / `<clientId>#<id>`): a person's sessions, all or one client's, for `revoke_sessions`.
 - `oauth_client` – OAuth-client **credentials** under an application (`applicationId`; confidential & public), with an optional `audience` override — no role catalogue (ADR-0020); listed per application through `gsi1`.
 - `oauth_token` – access/refresh token metadata; a refresh token found by its hash through `gsi1`, counted by type and issue time through `gsi2`; swept by the TTL a day after expiry.
 - `oauth_authorization` – an in-flight login; its `state`, `loginToken` and `code` resolve through `unique` items; swept by the TTL.
@@ -85,7 +85,7 @@ owner of a value that must be one of a kind (an email, a code digest, a login ha
 - `audit_log` – the management plane's append-only trail (ADR-0007), keyed by a UUIDv7 so the latest is a reverse key query.
 - `approval` – an approval request `apr-…` (maestro ADR-0063): requester, approver, its acts (one JSON string, `actsJson`), `state` (`pending`, then once `approved` / `refused` / `expired`), `createdAt`, `expiresAt`, who answered and when. An approver's requests through `gsi1` (`<state>#<createdAt>#<id>`, rewritten with each move). Never swept: it is the record's, not a session's.
 - `principal` – the maestro principal registry (ADR-0022): the maestro principal id (`prn-h-…` / `prn-a-…` / `prn-w-…`), with its kind (`principal_kind` in the item), `status` and what it binds to (unique through `unique#principal_subject`). Rows are retired, never deleted. `user.principalId` / `oauth_client.principalId` point here.
-- `outbox` – maestro spine envelopes the registry emits (`PrincipalRegistered`, `PrincipalSuspended`, `PrincipalReinstated`, `SeatOccupancyChanged`, and an approval request's `ApprovalRequested`, `ApprovalAnswered`, `ApprovalExpired`) in the same transaction as the change, keyed by `seq`, plus the relay's `delivered` / `delivered_at` / `attempts`; while undelivered, on the sparse `pending` index.
+- `outbox` – maestro spine envelopes the registry emits (`PrincipalRegistered`, `PrincipalSuspended`, `PrincipalReinstated`, `SeatOccupancyChanged`, `SessionsRevoked`, and an approval request's `ApprovalRequested`, `ApprovalAnswered`, `ApprovalExpired`) in the same transaction as the change, keyed by `seq`, plus the relay's `delivered` / `delivered_at` / `attempts`; while undelivered, on the sparse `pending` index.
 - `counter` – the outbox's per-workspace `seq` (`outbox`) and per-principal `subject_seq` (`subject#<prn>`), advanced in the emitting transaction on the condition that they did not move.
 
 See `../docs/guides/tenant-config.md` for deployment configuration and registering applications & credentials.

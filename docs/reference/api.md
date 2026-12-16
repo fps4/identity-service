@@ -645,6 +645,7 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `POST /users` | `admin:users` | Create a local user — body `{ email, password }` (**no** `roles`; entitlement is granted separately via an assignment — ADR-0019). |
 | `POST /users/reset-password` | `admin:users` | Reset a local user's password (`{ email, password }`). |
 | `POST /users/status` | `admin:users` | Set user status (`active` \| `disabled`) — enforced on **all** login paths, Google included (RQ-0011). |
+| `POST /users/sessions/revoke` | `admin:users` | End a person's sign-ins: `{ email, clientId? }` — every session of the person on that client, or on all of theirs when `clientId` is omitted. The MCP tool `revoke_sessions` is the same act. See [Ending a person's sessions](#ending-a-persons-sessions). |
 | `POST /users/unlock` | `admin:users` | Clear brute-force lockout counters. |
 | `POST /users/link-identity` | `admin:users` | Link a federated identity onto a user (`{ email, provider:"google", subject, identityEmail?, emailVerified? }`); `409 identity_linked` if already owned (RQ-0011). |
 | `POST /users/unlink-identity` | `admin:users` | Remove a linked federated identity (`{ email, provider:"google", subject }`) (RQ-0011). |
@@ -659,6 +660,46 @@ and the [admin console](../../console/README.md) all sit on the same service lay
 | `GET /keys` | `admin:keys` | Inspect `key_store` status. |
 | `GET /stats` | `admin:stats` | Aggregate counts for the dashboards (see below). |
 | `GET /audit` | `admin:stats` | Query the audit log. |
+
+#### Ending a person's sessions
+
+`POST /users/sessions/revoke` (and the MCP tool `revoke_sessions`, with the same `admin:users` authority as
+`set_user_status`) ends every sign-in of one person on one client, or on all of theirs. It is how an
+administrator ends a sign-in whose refresh token they do not hold — a connector's, say — which
+`/oauth2/revoke` cannot do: that needs the session's own refresh token.
+
+```json
+{ "email": "person@example.test", "clientId": "connector-a" }
+```
+
+- `email` names the person. `clientId` is optional: **omitted, every session of the person on every client
+  ends**. An unknown person is `404 user_not_found`, an unknown client `404 client_not_found`.
+- Each session found `active` and unexpired is set to `revoked`. A refresh checks its session, so **no
+  refresh token of those sign-ins works again** (`invalid_grant`), whatever resource it names; the person's
+  sessions on the other clients, and other people's, are untouched.
+- The answer: `{ email, clientId (or null), ended, accessTokenLifetimeMinutes, message }`. **Access tokens
+  already issued are not recalled**: each stays good until it expires, at most
+  `accessTokenLifetimeMinutes` (the deployment's `OAUTH_ACCESS_TOKEN_TTL_SEC`, rounded up to minutes), which
+  the `message` says. `ended` is `0` when the call found none, and then nothing was ended.
+- **Audited and recorded.** A call that ends sessions leaves one audit-log entry (`session.revoke`,
+  `targetType` `user`; `principalClientId` / `principalSubject` the caller; `meta` the acting principal,
+  the person's principal id, the client (or `all`) and the count) and one `SessionsRevoked` event through the
+  outbox (the person as subject; `scope` `client` or `all`, `client`, `sessions` — tokens and a count, never a
+  session id or an email), written in the transaction that ends the last of the sessions. A call that finds
+  none leaves its audit entry with a count of 0 and no event. The MCP door does not write its generic
+  `mcp:revoke_sessions` entry on top of it.
+- **How the sessions are found.** An OAuth session carries the client it was made on and sits on `gsi1`
+  under its person and client: one query, as many items as the person has sessions (never a scan). A
+  federated person is found by each of their subjects. Sessions made before sessions carried their client
+  are found through the refresh tokens issued inside the refresh lifetime (a query of the refresh-token
+  partition of `gsi2`, filtered by person and client): they all expire within `OAUTH_REFRESH_TOKEN_TTL_SEC`
+  of the release that added the client, after which that second path finds nothing the index does not.
+  An index is read eventually consistently: a sign-in made in the last moment may not be found by a call
+  made in that moment; call again.
+- The sessions are ended in transactions of at most 50, the last with the audit entry and the event; a call
+  cut short leaves the rest to the next one.
+- A sign-in not yet completed (an authorization code issued and not exchanged) has no session and is not
+  reached; it makes a new one when it is exchanged.
 
 `GET /stats` returns rollups for the console dashboards:
 
