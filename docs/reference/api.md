@@ -202,8 +202,20 @@ Browser entry point for user login (RQ-0001). Validates the client and the regis
   otherwise `400 invalid_target`, raised *here*, before any login prompt. That is why a resource a
   product has not registered presents to an MCP client as "nothing happened": the browser never opens.
 
-On success: `302` to Google. On a bad/unregistered request: a JSON OAuth error (no redirect, since
-an unvalidated `redirect_uri` is never trusted).
+  **A resource-bound credential** (one whose seed entry names `resources`, see
+  [tenant-config](../guides/tenant-config.md#resource-bound-credentials)) is held to its own list instead: it must
+  name a `resource`, and one of the credential's own, else `400 invalid_target` whose description says which
+  (`resource is required …`, or `resource <value> is not one this client is registered for`). The application's
+  registry and this service's own MCP resource do not stand in for it.
+
+`redirect_uri` is matched against the client's registered addresses **exactly, whole string** — no pattern, no
+loopback rule, no second host — before anything else is shown; a request whose address differs in any character
+is `400 invalid_request`, with no page and no redirect.
+
+On success: `302` to Google, or the first-party sign-in page (`200`) where this service authenticates the person
+itself. The page shows the **name of the client** being signed in to — the credential's `name`, escaped — above
+the form, so a person does not type a password into a form that does not say where it leads. On a
+bad/unregistered request: a JSON OAuth error (no redirect, since an unvalidated `redirect_uri` is never trusted).
 
 ---
 
@@ -555,6 +567,25 @@ Returns the JSON Web Key Set (JWKS) for verifying RS256 tokens issued by the ser
   ]
 }
 ```
+
+---
+
+## `GET /.well-known/oauth-authorization-server`
+
+The RFC 8414 authorization server metadata. **Always served**, whether or not this service's own MCP transport
+is on (`MCP_HTTP_ENABLED`): a remote MCP client of *another* resource server finds this issuer through it
+(RFC 9728's `authorization_servers`) and reads it before the OpenID document.
+
+It is written for a public client that signs a person in with PKCE: `issuer`, `authorization_endpoint`,
+`token_endpoint`, `revocation_endpoint`, `jwks_uri`, `response_types_supported: ["code"]`,
+`code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported` holding `none` (beside
+`client_secret_post` and `client_secret_basic`), `revocation_endpoint_auth_methods_supported: ["none"]` (`/oauth2/revoke`
+takes the refresh token and no client authentication), and `resource_indicators_supported: true`. It holds **no
+`registration_endpoint`** (there is no dynamic client registration; a client is registered beforehand in the
+seed) and **no `client_id_metadata_document_supported`** (the service fetches no address it is handed).
+`scopes_supported` (the admin scopes) is listed only where the MCP transport is on.
+
+`GET /.well-known/openid-configuration` carries the same endpoints and is likewise always served.
 
 ---
 

@@ -73,6 +73,8 @@ export function credentialUpdate(c: SeedCredential, applicationId: string, now: 
   const $set: Record<string, unknown> = {
     applicationId, name: c.name, grantTypes: c.grantTypes,
     redirectUris: c.redirectUris, scopes: c.scopes, audience: c.audience,
+    // Reconciled like the rest: dropping `resources` from the file unbinds the credential on the next run.
+    resources: c.resources ?? [],
     isConfidential: c.isConfidential, updatedAt: now
   };
   // A client-credentials machine principal (US-0086): the runtime subject + additive claims.

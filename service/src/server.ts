@@ -17,8 +17,8 @@ import { verifyOwnToken } from './core/own-token.js';
 import passwordRoutes from './routes/password-routes.js';
 import { buildCorsOptions, corsErrorHandler, selfOrigins, isBrowserSameOriginRequest } from './utils/cors.js';
 import { listPublicKeys, ensureActiveSigningKey } from './utils/key-store.js';
-import { createMcpRouter, protectedResourceMetadata, authorizationServerMetadata } from './mcp/http-transport.js';
-import { openIdConfiguration } from './oauth/discovery.js';
+import { createMcpRouter, protectedResourceMetadata } from './mcp/http-transport.js';
+import { openIdConfiguration, authorizationServerMetadata } from './oauth/discovery.js';
 
 async function bootstrap() {
   const app = express();
@@ -74,6 +74,11 @@ async function bootstrap() {
   app.get('/.well-known/openid-configuration', (_req, res) => {
     res.json(openIdConfiguration());
   });
+  // RFC 8414, always: a remote MCP client of another resource server finds this authorization server by it,
+  // whether or not this service's own MCP transport is on (maestro ADR-0086 §3.4).
+  app.get('/.well-known/oauth-authorization-server', (_req, res) => {
+    res.json(authorizationServerMetadata());
+  });
 
   app.use('/oauth2', oauthRoutes);
   // The person's own routes (maestro ADR-0029): their name and preferences, with their own token. Before the
@@ -101,7 +106,6 @@ async function bootstrap() {
   // discovery documents let a standard MCP client find the authorization server and obtain a token.
   if (CONFIG.mcp.enabled) {
     app.get('/.well-known/oauth-protected-resource', (_req, res) => { res.json(protectedResourceMetadata()); });
-    app.get('/.well-known/oauth-authorization-server', (_req, res) => { res.json(authorizationServerMetadata()); });
     app.use(CONFIG.mcp.basePath, createMcpRouter());
     logger.info({ basePath: CONFIG.mcp.basePath, resource: CONFIG.mcp.resourceUrl }, 'MCP HTTP transport enabled');
   }

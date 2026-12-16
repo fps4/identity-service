@@ -69,6 +69,8 @@ export type StartAuthorizationResult =
   | {
     mode: 'login';
     loginToken: string;
+    /** The name of the client being signed in to, as the credential has it (the sign-in page shows it). */
+    clientName: string;
     /** The consumer's pre-registered redirect target. The login page must name it in its CSP
      *  `form-action`, because a redirect that RESULTS from a form submission is checked against that
      *  directive — omit it and the browser silently refuses to deliver the OAuth callback. */
@@ -109,6 +111,9 @@ export interface AuthorizationCodeInput {
 export interface RefreshTokenInput {
   refreshToken: string;
   clientId: string;
+  /** RFC 8707 resource indicator, repeated at a refresh. A chain stays bound to the resource it was
+   *  issued for: naming another is `invalid_target`, never a re-targeted token. */
+  resource?: string;
 }
 
 export interface PasswordGrantInput {

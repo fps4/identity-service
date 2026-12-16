@@ -22,13 +22,24 @@ async function getJwks(forceRefresh = false): Promise<JWTVerifyGetKey> {
   return cachedJwks;
 }
 
-/** The verified claims, or a throw. A key may have rotated since the JWKS was cached: refreshed once and retried. */
+/**
+ * The verified claims, or a throw. A key may have rotated since the JWKS was cached: refreshed once and retried.
+ *
+ * A token issued to a resource-bound client (`resource_bound`, see `oauth/server.ts`) is good at the resource
+ * it names and nowhere else, so it is refused here — and every route of this service that reads a token
+ * (`/v1/me`, `/v1/approvals`, `/principals`, the admin plane and its MCP transport) reads it through this.
+ */
 export async function verifyOwnToken(token: string): Promise<JWTPayload> {
+  let payload: JWTPayload;
   try {
-    return (await jwtVerify(token, await getJwks(), { issuer: CONFIG.auth.jwtIssuer })).payload;
+    payload = (await jwtVerify(token, await getJwks(), { issuer: CONFIG.auth.jwtIssuer })).payload;
   } catch {
-    return (await jwtVerify(token, await getJwks(true), { issuer: CONFIG.auth.jwtIssuer })).payload;
+    payload = (await jwtVerify(token, await getJwks(true), { issuer: CONFIG.auth.jwtIssuer })).payload;
   }
+  if (payload.resource_bound === true) {
+    throw new Error('A token issued to a resource-bound client is not accepted by this service');
+  }
+  return payload;
 }
 
 export function bearerToken(header: string | undefined): string | null {

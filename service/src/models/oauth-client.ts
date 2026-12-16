@@ -19,6 +19,14 @@ export interface OAuthClientDocument {
   // application's `audience`; a credential sets this only when it must differ — e.g. a product runtime
   // whose token is aimed at `maestro-workspace` rather than its own application's audience.
   audience?: string;
+  /**
+   * The protected resources this credential may ask a token for (RFC 8707) — and nothing else. A credential
+   * that names some is RESOURCE-BOUND: it is refused at `/oauth2/authorize` without a `resource`, or with one
+   * it does not name; its tokens carry that resource alone as `aud`, at the exchange and at every refresh;
+   * and such a token is refused by this service's own routes. Absent or empty: the credential behaves as it
+   * always did (the application's `resources` and audience apply). Exact string match, never a pattern.
+   */
+  resources?: string[];
   // The `sub` a client-credentials token carries (US-0086). For a product_runtime credential this is the
   // deployment's runtime principal that the resource server (maestro) resolves against its register.
   // Falls back to the client id when unset.

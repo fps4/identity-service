@@ -82,16 +82,41 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
   }
 
   /**
+   * A credential that names `resources` is bound to them (maestro ADR-0086 §4.3):
+   * it may ask for a token for one of those and for nothing else — and must ask, since a token with no
+   * `resource` would carry the application's audience. The refusal says which of the two it is.
+   */
+  function isResourceBound(client: { resources?: string[] }): boolean {
+    return (client.resources?.length ?? 0) > 0;
+  }
+
+  function assertClientMayAsk(client: { resources?: string[] }, resource?: string): void {
+    if (!resource) {
+      throw new InvalidTargetError('resource is required: this client may ask only for the resources it is registered for');
+    }
+    if (!(client.resources ?? []).includes(resource)) {
+      throw new InvalidTargetError(`resource ${resource} is not one this client is registered for`);
+    }
+  }
+
+  /**
    * The `aud` of a user token. An RFC 8707 resource indicator wins when the caller names one
    * (audience-binding, ADR-0009 Phase 2) — that is how an MCP client gets a token its resource server
    * will accept, since the MCP resource is not the application's own audience. Otherwise the
    * credential override / application default applies (ADR-0020).
    */
   function resolveUserAudience(
-    client: { audience?: string },
+    client: { audience?: string; resources?: string[] },
     application: { audience?: string; resources?: string[] } | null,
     resource?: string
   ): string {
+    // A resource-bound credential names the resources it may ask for, and that list is the whole of its
+    // authority: the application's wider list and audience never apply to it, so the credential can never
+    // hold a token for anything it does not name — the default audience included.
+    if (isResourceBound(client)) {
+      assertClientMayAsk(client, resource);
+      return resource as string;
+    }
     if (resource) {
       assertAllowedResource(resource, application);
       return resource;
@@ -124,6 +149,10 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
 
     if (!client.grantTypes.includes(GRANT_CLIENT_CREDENTIALS)) {
       throw new UnauthorizedClientError('Grant type not allowed for client');
+    }
+    // A resource-bound credential signs a person in; it has no machine grant, so no token of its own.
+    if (isResourceBound(client)) {
+      throw new UnauthorizedClientError('A resource-bound client has no client_credentials grant');
     }
 
     // Scope is constrained by the client's own allow-list (ADR-0018: no tenant layer above the client).
@@ -308,7 +337,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
 
     deps.logger?.info?.({ clientId: client._id, idp: idpKind }, 'started user authorization');
     if (idpKind === 'local') {
-      return { mode: 'login', loginToken: loginToken as string, redirectUri: input.redirectUri };
+      return { mode: 'login', loginToken: loginToken as string, clientName: client.name, redirectUri: input.redirectUri };
     }
     return {
       mode: 'redirect',
@@ -322,12 +351,13 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
    * consumes the login nor reveals anything the consumer did not already supply. Null when the login is
    * unknown, expired, or already used.
    */
-  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string } | null> {
+  async function getLoginContext(loginToken: string): Promise<{ redirectUri: string; clientName?: string } | null> {
     if (!loginToken) return null;
     const record = await pendingByLoginToken(loginToken);
     if (!record?.consumerRedirectUri) return null;
     if (record.expiresAt && record.expiresAt.getTime() < nowFn().getTime()) return null;
-    return { redirectUri: record.consumerRedirectUri };
+    const client = await store.clients.get(record.clientId);
+    return { redirectUri: record.consumerRedirectUri, clientName: client?.name };
   }
 
   /**
@@ -569,6 +599,12 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new InvalidRequestError('username and password are required');
     }
     const { client } = await loadFlowClient(input.clientId, GRANT_PASSWORD);
+    // A resource-bound credential signs a person in with a code and a `resource`; this grant names none, so
+    // its token would carry the application's audience, which the credential's list never allows. Refused
+    // before the password is looked at.
+    if (isResourceBound(client)) {
+      throw new UnauthorizedClientError('A resource-bound client has no password grant');
+    }
 
     const user = await authenticateLocalUser(input.username, input.password);
 
@@ -605,6 +641,11 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     if (tokenDoc.clientId !== input.clientId) {
       throw new InvalidGrantError('Refresh token was issued to a different client');
     }
+    // RFC 8707: a chain stays bound to the resource it was issued for. Naming another at a refresh is
+    // refused rather than quietly re-targeting the token.
+    if (input.resource && input.resource !== (tokenDoc.resource ?? undefined)) {
+      throw new InvalidTargetError('resource does not match the one this refresh token was issued for');
+    }
 
     // A refresh MUST NOT outlive a revoked session (RQ-0001 AC6).
     const session = tokenDoc.sessionId
@@ -640,15 +681,19 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new InvalidGrantError('Access to this application was revoked');
     }
 
-    // Rotate: the presented refresh token is single-use.
-    await store.tokens.setStatus(tokenDoc._id, 'revoked');
-
     // Re-mint against the SAME resource the chain was bound to (ADR-0009 Phase 2). Dropping it here
     // would hand back a token audienced at the application instead, which the resource server must
     // reject — and because that only bites at the first refresh, the login itself looks perfectly fine.
+    // Resolved before the token is spent: a credential no longer bound to the chain's resource ends it
+    // with a refusal, not with a lost token.
+    const audience = resolveUserAudience(client, application, tokenDoc.resource);
+
+    // Rotate: the presented refresh token is single-use.
+    await store.tokens.setStatus(tokenDoc._id, 'revoked');
+
     return issueUserTokens({
       client,
-      audience: resolveUserAudience(client, application, tokenDoc.resource),
+      audience,
       email,
       sub,
       prn: await principalClaimFor(user),
@@ -835,6 +880,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       jti,
       audience: args.audience,
       clientId: args.client._id,
+      resourceBound: isResourceBound(args.client),
       email: args.email,
       sub: args.sub,
       prn: args.prn,
@@ -898,6 +944,9 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     jti: string;
     audience: string;
     clientId: string;
+    /** The client holds `resources`: its token is good at the resource it names and nowhere else, this
+     *  service's own routes included (`core/own-token.ts` refuses a token that carries the claim). */
+    resourceBound?: boolean;
     email?: string;
     sub: string;
     prn?: string;
@@ -911,6 +960,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
     const privateKey = await importPKCS8(keyPair.privateKeyPem, 'RS256');
 
     const payload: Record<string, unknown> = { azp: args.clientId };
+    if (args.resourceBound) payload.resource_bound = true;
     if (args.email) payload.email = args.email;
     if (args.name) payload.name = args.name;
     if (args.scope.length) payload.scope = args.scope.join(' ');

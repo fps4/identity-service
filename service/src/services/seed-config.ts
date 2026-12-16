@@ -20,6 +20,10 @@ export interface SeedCredential {
   audience?: string;   // optional per-credential audience OVERRIDE (else inherits the application's)
   redirectUris?: string[];
   scopes?: string[];
+  /** The resources this credential may ask a token for, and nothing else (RFC 8707). A credential that
+   *  names some is resource-bound: at `/oauth2/authorize` it must name one of them, and its tokens carry
+   *  that one alone as `aud`. Absent or empty: the credential behaves as before. */
+  resources?: string[];
   isConfidential?: boolean;
   secret?: string;
   // A client-credentials machine principal (US-0086): the `sub` its token carries and any extra
@@ -120,6 +124,32 @@ function parseResources(raw: unknown, where: string): string[] {
   });
 }
 
+const BOUND_GRANTS = new Set(['authorization_code', 'refresh_token']);
+
+/**
+ * The resources a credential is bound to. Held to the application's rule (absolute, no fragment) and to
+ * two more, because the credential is the one place a client's token is narrowed:
+ *  - the canonical form (lowercase scheme and host, no default port, no trailing slash): a connector
+ *    client sends the resource that way, and the match is exact, so another spelling would silently
+ *    never validate;
+ *  - no machine grant and no password grant: a bound credential signs a person in with a code, since a
+ *    grant that names no resource could not be held to the list.
+ */
+function parseCredentialResources(raw: unknown, where: string, grantTypes: string[]): string[] {
+  const resources = parseResources(raw, where);
+  if (resources.length === 0) return resources;
+  const stray = grantTypes.find((g) => !BOUND_GRANTS.has(g));
+  if (stray) throw new SeedConfigError(`${where} names resources, so it may hold only the authorization_code and refresh_token grants, not ${stray}`);
+  resources.forEach((value, i) => {
+    const url = new URL(value);
+    const canonical = `${url.origin}${url.pathname.replace(/\/+$/, '')}${url.search}`;
+    if (canonical !== value) {
+      throw new SeedConfigError(`${where} resources[${i}] ("${value}") must be in canonical form ("${canonical}"): lowercase scheme and host, no default port, no trailing slash`);
+    }
+  });
+  return resources;
+}
+
 function parseCredential(c: unknown, where: string, appAudience: string | undefined, env: Record<string, string | undefined>): SeedCredential {
   if (!isObject(c) || typeof c.id !== 'string' || !c.id) throw new SeedConfigError(`${where}.id is required`);
   if (!Array.isArray(c.grantTypes) || c.grantTypes.length === 0) throw new SeedConfigError(`${where} (${c.id}) needs grantTypes`);
@@ -131,6 +161,7 @@ function parseCredential(c: unknown, where: string, appAudience: string | undefi
   if (c.claims !== undefined && !isObject(c.claims)) {
     throw new SeedConfigError(`${where} (${c.id}) claims must be an object of additive token claims`);
   }
+  const resources = parseCredentialResources(c.resources, `${where} (${c.id})`, cg);
   return {
     id: c.id,
     name: typeof c.name === 'string' ? c.name : c.id,
@@ -138,6 +169,7 @@ function parseCredential(c: unknown, where: string, appAudience: string | undefi
     audience,
     redirectUris: Array.isArray(c.redirectUris) ? (c.redirectUris as string[]) : [],
     scopes: Array.isArray(c.scopes) ? (c.scopes as string[]) : [],
+    resources,
     isConfidential: typeof c.isConfidential === 'boolean' ? c.isConfidential : false,
     secret: typeof c.secret === 'string' ? interpolate(c.secret, env) : undefined,
     subject: typeof c.subject === 'string' ? c.subject : undefined,

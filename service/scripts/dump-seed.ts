@@ -31,7 +31,7 @@ function parseFlags(): Flags {
 /** Minimal shapes the builder needs from the documents (kept loose so tests need no table). */
 export interface DumpAppRole { key: string; name?: string; description?: string }
 export interface DumpApplication { _id: string; name?: string; audience?: string; roles?: DumpAppRole[]; resources?: string[] }
-export interface DumpCredential { _id: string; applicationId?: string; name?: string; grantTypes?: string[]; audience?: string; redirectUris?: string[]; scopes?: string[]; isConfidential?: boolean; subject?: string; claims?: Record<string, unknown> }
+export interface DumpCredential { _id: string; applicationId?: string; name?: string; grantTypes?: string[]; audience?: string; redirectUris?: string[]; scopes?: string[]; resources?: string[]; isConfidential?: boolean; subject?: string; claims?: Record<string, unknown> }
 export interface DumpUser { _id: string; email: string; status?: string }
 export interface DumpAssignment { userId: string; applicationId: string; roles?: string[] }
 
@@ -89,6 +89,8 @@ export function buildSeed(
         audience: c.audience,
         redirectUris: c.redirectUris,
         scopes: c.scopes,
+        // The binding is part of what the credential is: a dump that dropped it would unbind it on re-apply.
+        resources: c.resources && c.resources.length ? c.resources : undefined,
         isConfidential: c.isConfidential,
         subject: c.subject,
         claims: c.claims && Object.keys(c.claims).length ? c.claims : undefined
