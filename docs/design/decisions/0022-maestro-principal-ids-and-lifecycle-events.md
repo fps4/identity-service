@@ -2,7 +2,7 @@
 title: "0022: identity-service mints maestro principal ids and emits its lifecycle to the spine"
 summary: "Every user and every machine credential gets a stable maestro principal id (prn-h-… / prn-a-… / prn-w-…) minted here and carried in every token as the `prn` claim. The registry emits PrincipalRegistered, PrincipalSuspended, PrincipalReinstated and SeatOccupancyChanged — and, since the person's name (2026-11-22), PrincipalProfileChanged — as maestro spine envelopes through a transactional outbox, attributed at the act — a human answers for their own act at O0; a machine answers to the deployment's configured accountable human — and a relay carries them into maestro's archive. An application's role is the seat; an assignment is its occupancy. Consumers may stop minting ids of their own."
 status: accepted
-last_updated: 2026-11-22
+last_updated: 2026-12-16
 date: 2026-09-20
 related:
   - ./0019-application-assignments-and-app-roles.md
@@ -23,6 +23,14 @@ related:
 > of the name already kept records nothing. It names which part changed, never its value: the name is free
 > text and stays out of every body (§3's last paragraph holds). Read §3's table as five rows, the fifth being
 > this one; the rest of this decision stands.
+
+> **Amended (2026-12-16), with `revoke_sessions` (maestro ADR-0086 §5.3, story US-0382):** a type,
+> `SessionsRevoked@1`, is emitted when an administrator ends a person's sessions: subject the person's
+> principal, body `{ scope: client, client, sessions }` or `{ scope: all, sessions }` — tokens and a count,
+> never a session id or an email. It is attributed to the administrator at the operator seat (`O0` for a
+> person, the deployment's accountable human for a machine), and written in the transaction of the last
+> batch of sessions ended, with its audit-log entry. A call cut short by a failed write records what had
+> ended by then. The rest of this decision stands.
 
 ## Context
 

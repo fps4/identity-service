@@ -236,18 +236,80 @@ describe('AC-2 · no client id: every client of the person', () => {
   });
 });
 
-describe('AC-6 · a client bound to a workspace\'s connector address is left with nothing to refresh', () => {
-  it('refuses a refresh of an ended sign-in whatever resource it names, so no workspace\'s token can come of it', async () => {
-    const a = await signIn('connector-a');
-    await signIn('connector-a');
-    expect((await call({ email: 'person@example.test', clientId: 'connector-a' })).body.ended).toBe(2);
-    expect(await refreshOutcome(a)).toMatchObject({ status: 400, error: 'invalid_grant' });
-    for (const resource of [WORKSPACE_A, WORKSPACE_B]) {
-      const res = await fetch(`${base}/oauth2/token`, form({ grant_type: 'refresh_token', refresh_token: a.refreshToken, client_id: 'connector-a', resource }));
-      expect(res.status).toBe(400);
+describe('only an absent client means every client: a blank one is refused', () => {
+  const http = async (body: Record<string, unknown>) => {
+    const token = await new SignJWT({ sub: 'user-op', email: 'operator@example.test', roles: [CONFIG.admin.operatorRoles[0]] })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test-kid' }).setIssuer(CONFIG.auth.jwtIssuer).setAudience('maestro').setIssuedAt().setExpirationTime('5m')
+      .sign(createPrivateKey(signingPrivatePem));
+    return fetch(`${base}/admin/v1/users/sessions/revoke`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body)
+    });
+  };
+
+  it('refuses an empty or blank clientId through the MCP tool, the service and the HTTP route, ending nothing', async () => {
+    const sessions = [await signIn('connector-a'), await signIn('web')];
+    for (const clientId of ['', '   ', '\t']) {
+      const viaTool = await call({ email: 'person@example.test', clientId });
+      expect(viaTool.isError).toBe(true);
+      expect(viaTool.text).toMatch(/clientId must not be blank/);
+
+      await expect(holder.adminService.revokeSessions({ email: 'person@example.test', clientId }, { actor: { principal: record.accountable!, kind: 'human', seat: 'operator' }, correlation_id: 'c-blank' })).rejects.toMatchObject({ status: 400, code: 'invalid_input' });
+
+      const viaHttp = await http({ email: 'person@example.test', clientId });
+      expect(viaHttp.status).toBe(400);
+      expect((await viaHttp.json()).error).toBe('invalid_input');
     }
-    // nothing of the client's is left active for the person: every refresh token of theirs on it is on an ended session
-    for (const session of await db.store.sessions.listByPerson('user-1', 'connector-a')) expect(session.status).toBe('revoked');
+    for (const s of sessions) expect((await refreshOutcome(s)).status).toBe(200);
+    expect((await db.store.audit.latest(20)).filter((e) => e.action === 'session.revoke')).toEqual([]);
+    expect((await db.store.outbox.list()).filter((e) => e.type === 'SessionsRevoked')).toEqual([]);
+  });
+
+  it('refuses a clientId that is not a string', async () => {
+    expect((await call({ email: 'person@example.test', clientId: 5 })).isError).toBe(true);
+    expect((await http({ email: 'person@example.test', clientId: 5 })).status).toBe(400);
+  });
+
+  it('reads an absent clientId and a null one as every client', async () => {
+    await signIn('connector-a');
+    await signIn('web');
+    expect((await call({ email: 'person@example.test', clientId: null })).body).toMatchObject({ clientId: null, ended: 2 });
+    await signIn('web');
+    expect(await (await http({ email: 'person@example.test' })).json()).toMatchObject({ clientId: null, ended: 1 });
+  });
+});
+
+describe('AC-6 · a client bound to a workspace\'s connector address is left with nothing to refresh', () => {
+  const refreshWith = (s: SignIn, resource?: string) =>
+    fetch(`${base}/oauth2/token`, form({ grant_type: 'refresh_token', refresh_token: s.refreshToken, client_id: s.clientId, resource }));
+
+  it('leaves no refresh of the client\'s that reaches the session check and passes it', async () => {
+    const a = await signIn('connector-a');
+    const control = await signIn('connector-a'); // a chain of the same client on another person, to show what a live one answers
+    await signIn('connector-a', 'other@example.test');
+    // Before: the same refresh, naming the client's own resource or none, is answered with a token.
+    expect((await refreshWith(control, WORKSPACE_A)).status).toBe(200);
+
+    expect((await call({ email: 'person@example.test', clientId: 'connector-a' })).body.ended).toBe(2);
+
+    // After: a refresh that names no resource, or the client's own, passes every check up to the session's and is refused there.
+    const plain = await refreshWith(a);
+    expect(plain.status).toBe(400);
+    expect(await plain.json()).toMatchObject({ error: 'invalid_grant', error_description: expect.stringMatching(/Session is revoked or expired/) });
+    const own = await refreshWith(a, WORKSPACE_A);
+    expect(own.status).toBe(400);
+    expect(await own.json()).toMatchObject({ error: 'invalid_grant', error_description: expect.stringMatching(/Session is revoked or expired/) });
+    // The newest refresh token of the other chain, spent a moment ago, fares no better.
+    expect((await refreshOutcome(control)).error).toBe('invalid_grant');
+    // Nothing of the client's is left active for the person.
+    const left = await db.store.sessions.listByPerson('user-1', 'connector-a');
+    expect(left).toHaveLength(2);
+    for (const session of left) expect(session.status).toBe('revoked');
+  });
+
+  it('refuses a refresh naming another workspace\'s resource too (this one is refused before the session is read, so it proves nothing of the revoke; it shows the other workspace is no way round)', async () => {
+    const a = await signIn('connector-a');
+    await call({ email: 'person@example.test', clientId: 'connector-a' });
+    expect((await refreshWith(a, WORKSPACE_B)).status).toBe(400);
   });
 
   it('does not end the person\'s sign-in on the connector of another workspace', async () => {
@@ -358,6 +420,46 @@ describe('AC-4 · the audit entry and the record', () => {
     const [event] = (await db.store.outbox.list()).filter((e: any) => e.type === 'SessionsRevoked') as any[];
     expect(event.body).toEqual({ scope: 'all', sessions: 2 });
     expect(event.oversight_level).toBe('O0'); // a person's own act
+  });
+
+  it('records what a call ended when a later batch fails: an entry, an event and the count, and says it was cut short', async () => {
+    for (let i = 0; i < 60; i++) await fixtures.session(db.store, { _id: `sess-${String(i).padStart(2, '0')}`, contactId: 'user-1', clientId: 'connector-a', context: {} });
+    const real = db.store.sessions.endIn.bind(db.store.sessions);
+    let calls = 0;
+    const spy = vi.spyOn(db.store.sessions, 'endIn').mockImplementation((tx, id, at) => {
+      // 50 sessions fill the first batch; the 51st is the second batch's first write, which fails.
+      if (++calls === 51) throw new Error('the write failed');
+      real(tx, id, at);
+    });
+
+    const failed = await call({ email: 'person@example.test', clientId: 'connector-a' });
+    expect(failed.isError).toBe(true);
+    expect(failed.text).toMatch(/Ended 50 of 60 sessions before a write failed: the act was cut short/);
+
+    const ended = (await sessionsOf('user-1')).filter((s) => s.status === 'revoked');
+    expect(ended).toHaveLength(50);
+    const entries = (await db.store.audit.latest(20)).filter((e) => e.action === 'session.revoke');
+    expect(entries).toHaveLength(1);
+    expect(entries[0].meta).toMatchObject({ client: 'connector-a', sessions: 50, cutShort: true, of: 60 });
+    const events = (await db.store.outbox.list()).filter((e: any) => e.type === 'SessionsRevoked') as any[];
+    expect(events).toHaveLength(1);
+    expect(events[0].body).toEqual({ scope: 'client', client: 'connector-a', sessions: 50 });
+
+    // the next call ends the rest, with its own entry and event
+    spy.mockRestore();
+    expect((await call({ email: 'person@example.test', clientId: 'connector-a' })).body.ended).toBe(10);
+    expect((await db.store.audit.latest(20)).filter((e) => e.action === 'session.revoke').map((e) => (e.meta as any).sessions).sort()).toEqual([10, 50]);
+    expect((await db.store.outbox.list()).filter((e) => e.type === 'SessionsRevoked')).toHaveLength(2);
+  });
+
+  it('records nothing when the first batch fails, as nothing was ended', async () => {
+    for (let i = 0; i < 3; i++) await fixtures.session(db.store, { _id: `sess-${i}`, contactId: 'user-1', clientId: 'connector-a', context: {} });
+    const spy = vi.spyOn(db.store.sessions, 'endIn').mockImplementation(() => { throw new Error('the write failed'); });
+    expect((await call({ email: 'person@example.test', clientId: 'connector-a' })).isError).toBe(true);
+    spy.mockRestore();
+    expect((await sessionsOf('user-1')).every((s) => s.status === 'active')).toBe(true);
+    expect((await db.store.audit.latest(20)).filter((e) => e.action === 'session.revoke')).toEqual([]);
+    expect((await db.store.outbox.list()).filter((e) => e.type === 'SessionsRevoked')).toEqual([]);
   });
 
   it('says so when it finds none, ends nothing and records no event, but leaves an entry with a count of 0', async () => {

@@ -672,8 +672,8 @@ administrator ends a sign-in whose refresh token they do not hold — a connecto
 { "email": "person@example.test", "clientId": "connector-a" }
 ```
 
-- `email` names the person. `clientId` is optional: **omitted, every session of the person on every client
-  ends**. An unknown person is `404 user_not_found`, an unknown client `404 client_not_found`.
+- `email` names the person. `clientId` is optional: **omitted (or `null`), every session of the person on every
+  client ends**. An empty or blank `clientId` is refused `400 invalid_input`, never read as "every client". An unknown person is `404 user_not_found`, an unknown client `404 client_not_found`.
 - Each session found `active` and unexpired is set to `revoked`. A refresh checks its session, so **no
   refresh token of those sign-ins works again** (`invalid_grant`), whatever resource it names; the person's
   sessions on the other clients, and other people's, are untouched.
@@ -696,8 +696,16 @@ administrator ends a sign-in whose refresh token they do not hold — a connecto
   of the release that added the client, after which that second path finds nothing the index does not.
   An index is read eventually consistently: a sign-in made in the last moment may not be found by a call
   made in that moment; call again.
-- The sessions are ended in transactions of at most 50, the last with the audit entry and the event; a call
-  cut short leaves the rest to the next one.
+- **Cost of the older-sessions path.** It is a Query of the refresh-token partition of `gsi2` for the whole
+  refresh lifetime (30 days by default): every refresh token the deployment issued in that window is read, not
+  only the person's, on **every** call, and the person and client are filtered afterwards. The index path costs
+  the person's own sessions. The older-sessions path can be removed 30 days (the refresh lifetime) after the
+  release that began recording the client on a session is deployed.
+- **Batches and a call cut short.** Sessions are ended in transactions of at most 50; the audit entry and the
+  event are in the last. If a later batch fails after earlier ones ended their sessions, the call records the
+  entry (`meta.cutShort: true`, `meta.of` the number it found) and the event for the sessions ended so far,
+  then answers `500 sessions_partially_ended` saying how many of how many ended; calling again ends the rest,
+  with entries of its own. If the first batch fails nothing was ended and nothing is recorded.
 - A sign-in not yet completed (an authorization code issued and not exchanged) has no session and is not
   reached; it makes a new one when it is exchanged.
 

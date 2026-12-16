@@ -45,8 +45,11 @@ export function tokens(db: Db) {
      * The sessions refresh tokens issued since a moment belong to, for a person's subjects and optionally
      * one client: a query of the refresh partition of `gsi2` (every refresh token issued in the window, the
      * filter applied after the read). It finds an OAuth session made before sessions carried their client,
-     * which `sessions.listByPerson` cannot; once sessions older than that change have expired (at most the
-     * refresh lifetime) it finds nothing the index does not, and can go.
+     * which `sessions.listByPerson` cannot. COST: it reads every refresh token the deployment issued inside
+     * the window (not only the person's), on every call. REMOVAL: no session without a `clientId` can still be
+     * valid once the refresh lifetime (`OAUTH_REFRESH_TOKEN_TTL_SEC`, 30 days by default) has passed since the
+     * release that began recording it was deployed; after that date this finds nothing the index does not,
+     * and it and its call in `services/admin.ts` can go (tracked in the US-0382 pull request, "Follow-up").
      */
     async sessionsOfPersonSince(since: Date, subjects: string[], clientId?: string): Promise<Array<{ sessionId: string; clientId: string }>> {
       if (subjects.length === 0) return [];
