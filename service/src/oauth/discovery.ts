@@ -1,13 +1,14 @@
 /**
  * OpenID Connect discovery (`/.well-known/openid-configuration`) for the user-login flows. A relying
  * party that verifies this service's tokens through a generic OIDC client finds the issuer and the
- * JWKS here — AWS API Gateway's JWT authorizer, for one, reads nothing else. Always served, unlike the
- * RFC 8414 document the MCP transport publishes for its own resource.
+ * JWKS here — AWS API Gateway's JWT authorizer, for one, reads nothing else. Always served, like the
+ * RFC 8414 document below.
  *
  * The service issues access tokens only, no ID tokens: `id_token_signing_alg_values_supported` is
  * required by the discovery format and names the algorithm its tokens are signed with.
  */
 import { CONFIG } from '../config.js';
+import { ADMIN_SCOPES } from '../core/admin-auth.js';
 
 export function openIdConfiguration() {
   const iss = CONFIG.auth.jwtIssuer;
@@ -24,5 +25,36 @@ export function openIdConfiguration() {
     code_challenge_methods_supported: ['S256'],
     subject_types_supported: ['public'],
     id_token_signing_alg_values_supported: ['RS256']
+  };
+}
+
+/**
+ * RFC 8414 authorization-server metadata (`/.well-known/oauth-authorization-server`), always served
+ * (maestro ADR-0086 §3.4). A remote MCP client — claude.ai's connector, for one — reads this document
+ * first and the OpenID one only as a fallback, so it must fit a public client that signs a person in with
+ * PKCE: `none` among the token endpoint's methods, `S256`, resource indicators; and it must hold neither a
+ * `registration_endpoint` nor `client_id_metadata_document_supported`, since this service has no dynamic
+ * client registration and fetches no address it is handed.
+ *
+ * The admin scopes are listed only where this service's own MCP transport is on: they are what that
+ * resource asks of a token, and no other deployment has them to offer.
+ */
+export function authorizationServerMetadata() {
+  const iss = CONFIG.auth.jwtIssuer;
+  return {
+    issuer: iss,
+    // Advertising `authorization_code` without an `authorization_endpoint` leaves a spec-following
+    // client nowhere to send the user, so discovery dead-ends before the browser leg starts.
+    authorization_endpoint: `${iss}/oauth2/authorize`,
+    token_endpoint: `${iss}/oauth2/token`,
+    revocation_endpoint: `${iss}/oauth2/revoke`,
+    jwks_uri: `${iss}/.well-known/jwks.json`,
+    grant_types_supported: ['client_credentials', 'authorization_code', 'refresh_token'],
+    token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    response_types_supported: ['code'],
+    code_challenge_methods_supported: ['S256'],
+    ...(CONFIG.mcp.enabled ? { scopes_supported: [CONFIG.admin.requiredScope, ...Object.values(ADMIN_SCOPES)] } : {}),
+    // RFC 8707: the resource indicator is what binds a token to the resource it is for.
+    resource_indicators_supported: true
   };
 }

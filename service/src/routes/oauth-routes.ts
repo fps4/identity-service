@@ -69,7 +69,7 @@ router.get('/authorize', authorizeLimiter, async (req: Request, res: Response) =
       resource: req.query?.resource ? String(req.query.resource) : undefined
     });
     if (result.mode === 'login') {
-      return sendLoginPage(res, { loginToken: result.loginToken, redirectUri: result.redirectUri });
+      return sendLoginPage(res, { loginToken: result.loginToken, redirectUri: result.redirectUri, clientName: result.clientName });
     }
     return res.redirect(302, result.redirectTo);
   } catch (error: any) {
@@ -103,6 +103,7 @@ router.post('/authorize/login', loginLimiter, async (req: Request, res: Response
       return sendLoginPage(res, {
         loginToken,
         redirectUri: context?.redirectUri,
+        clientName: context?.clientName,
         error: error.description ?? error.message,
         status: 401
       });
@@ -186,9 +187,11 @@ async function handlePasswordGrant(req: Request, res: Response) {
 }
 
 async function handleRefreshToken(req: Request, res: Response) {
+  const resourceParam = req.body?.resource ?? req.query?.resource;
   const token = await oauthServer.refreshUserToken({
     refreshToken: String(req.body?.refresh_token ?? ''),
-    clientId: String(req.body?.client_id ?? '')
+    clientId: String(req.body?.client_id ?? ''),
+    resource: resourceParam ? String(resourceParam) : undefined
   });
   return res.status(200).json(userTokenBody(token));
 }
@@ -248,11 +251,16 @@ function redirectOrigin(redirectUri?: string): string | undefined {
  */
 function sendLoginPage(
   res: Response,
-  opts: { loginToken: string; redirectUri?: string; error?: string; status?: number }
+  opts: { loginToken: string; redirectUri?: string; clientName?: string; error?: string; status?: number }
 ) {
   const formAction = ["'self'", redirectOrigin(opts.redirectUri)].filter(Boolean).join(' ');
   const banner = opts.error
     ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>`
+    : '';
+  // Where the password leads: the client's name, as the seed has it, above the form. Escaped like the rest;
+  // a client with no name shows none rather than an empty line.
+  const signingInTo = opts.clientName
+    ? `<p class="client">Signing in to <strong>${escapeHtml(opts.clientName)}</strong></p>`
     : '';
   const html = `<!doctype html>
 <html lang="en">
@@ -274,6 +282,7 @@ function sendLoginPage(
           background: Field; color: FieldText; }
   button { width: 100%; padding: .6rem; font: inherit; font-weight: 600; cursor: pointer;
            border: 0; border-radius: .375rem; background: Highlight; color: HighlightText; }
+  .client { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
   .error { padding: .6rem .75rem; margin: 0 0 1rem; border-radius: .375rem;
            background: color-mix(in srgb, Mark 40%, Canvas); font-size: .9rem; }
 </style>
@@ -281,6 +290,7 @@ function sendLoginPage(
 <body>
 <main>
   <h1>Sign in</h1>
+  ${signingInTo}
   ${banner}
   <form method="post" action="/oauth2/authorize/login" autocomplete="on">
     <input type="hidden" name="login_token" value="${escapeHtml(opts.loginToken)}">

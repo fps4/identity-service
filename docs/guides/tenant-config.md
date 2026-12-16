@@ -108,6 +108,23 @@ db.oauth_clients.insertOne({
   the application's `audience`. An unlisted resource is refused `invalid_target` — at `/oauth2/authorize`,
   so an MCP client sees the failure *before* a browser opens. Edit at runtime with
   `GET/PUT /admin/v1/applications/{id}/resources` or the `set_application_resources` MCP tool.
+- <a id="resource-bound-credentials"></a>**Resource-bound credentials.** A credential may name its own
+  `resources: [<absolute URI>]` (seed: `resources:` on the credential). It is then **bound**: it may ask for a
+  token for one of those resources and **for nothing else**. At `/oauth2/authorize` it is refused without a
+  `resource`, or with one it does not name (`invalid_target`, no sign-in page, no code); its tokens carry that
+  resource alone as `aud` — never the application's audience — and `azp` is its client id, at the code exchange
+  and at every refresh; an exchange or a refresh that names another resource is refused. The credential's list is
+  its whole authority: the application's registry and this service's own MCP resource do not apply to it. This is
+  how a client made for one resource server (one workspace's connector, say) can never hold a token good at
+  another, although both are in one application.
+
+  A token issued to such a credential carries `resource_bound: true` and is **refused by this service's own
+  routes** (`/v1/me`, `/v1/approvals`, `/principals`, `/admin/v1` and the MCP transport), whatever roles it carries.
+  Its values must be in canonical form — lowercase scheme and host, no default port, no trailing slash — since
+  that is how a connector client sends a `resource`, and the match is exact. A bound credential holds only the
+  `authorization_code` (and `refresh_token`) grants; the seed refuses `client_credentials` and `password` on it.
+  Dropping `resources` from the seed unbinds the credential on the next run. Set through the seed only (the admin
+  API's `create_client` does not take `resources`).
 - A credential's `_id` (the `client_id`) auto-generates a UUID when omitted; it **requires** an
   `applicationId`. A **machine** (`client_credentials`) credential is confidential and carries a secret +
   scopes; a **user-login** credential (`password` or `authorization_code`) is **public** (PKCE), so
@@ -354,6 +371,12 @@ applications:
         redirectUris: []
         isConfidential: false
         # audience: maestro-workspace   # OPTIONAL per-credential override of the app default
+      - id: demo-connector              # a public client bound to ONE resource: its tokens are good there only
+        name: Demo connector, for the demo workspace   # shown above the sign-in form
+        grantTypes: [authorization_code]
+        redirectUris: [https://assistant.example.test/api/mcp/auth_callback]   # exact match, whole string
+        resources: [https://api.example.test/v1/workspaces/demo/mcp/connector] # canonical form; its `aud`, alone
+        isConfidential: false
       - id: demo-runtime
         name: Demo Runtime
         grantTypes: [client_credentials]

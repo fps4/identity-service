@@ -242,7 +242,8 @@ the token-issuing one) — verified through the same admin-auth + audit path.
 2. **Discovery + browser login** (for MCP clients that run the OAuth flow themselves): the endpoint
    answers an unauthenticated request with `401 WWW-Authenticate: Bearer resource_metadata=…`, and the
    app serves `/.well-known/oauth-protected-resource` (→ the authorization server) and
-   `/.well-known/oauth-authorization-server` (authorization + token endpoints, JWKS). identity-service
+   `/.well-known/oauth-authorization-server` (authorization + token endpoints, JWKS; this one is served
+   whether or not the MCP transport is on). identity-service
    is the authorization server for its own MCP resource, and it logs the operator in **itself** — with no
    Google app configured, `/oauth2/authorize` serves the first-party login form (RQ-0002) and the
    resulting user token is audience-bound to the MCP resource via the client's `resource` parameter.
