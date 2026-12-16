@@ -599,6 +599,12 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       throw new InvalidRequestError('username and password are required');
     }
     const { client } = await loadFlowClient(input.clientId, GRANT_PASSWORD);
+    // A resource-bound credential signs a person in with a code and a `resource`; this grant names none, so
+    // its token would carry the application's audience, which the credential's list never allows. Refused
+    // before the password is looked at.
+    if (isResourceBound(client)) {
+      throw new UnauthorizedClientError('A resource-bound client has no password grant');
+    }
 
     const user = await authenticateLocalUser(input.username, input.password);
 

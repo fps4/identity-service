@@ -48,6 +48,9 @@ export function authorizationServerMetadata() {
     authorization_endpoint: `${iss}/oauth2/authorize`,
     token_endpoint: `${iss}/oauth2/token`,
     revocation_endpoint: `${iss}/oauth2/revoke`,
+    // `/oauth2/revoke` takes the refresh token and no client authentication (RFC 7009 permits it): without
+    // this the RFC 8414 default would tell a client to authenticate as it does at the token endpoint.
+    revocation_endpoint_auth_methods_supported: ['none'],
     jwks_uri: `${iss}/.well-known/jwks.json`,
     grant_types_supported: ['client_credentials', 'authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],

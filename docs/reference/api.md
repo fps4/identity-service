@@ -579,7 +579,8 @@ is on (`MCP_HTTP_ENABLED`): a remote MCP client of *another* resource server fin
 It is written for a public client that signs a person in with PKCE: `issuer`, `authorization_endpoint`,
 `token_endpoint`, `revocation_endpoint`, `jwks_uri`, `response_types_supported: ["code"]`,
 `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported` holding `none` (beside
-`client_secret_post` and `client_secret_basic`), and `resource_indicators_supported: true`. It holds **no
+`client_secret_post` and `client_secret_basic`), `revocation_endpoint_auth_methods_supported: ["none"]` (`/oauth2/revoke`
+takes the refresh token and no client authentication), and `resource_indicators_supported: true`. It holds **no
 `registration_endpoint`** (there is no dynamic client registration; a client is registered beforehand in the
 seed) and **no `client_id_metadata_document_supported`** (the service fetches no address it is handed).
 `scopes_supported` (the admin scopes) is listed only where the MCP transport is on.

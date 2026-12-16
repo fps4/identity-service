@@ -189,12 +189,43 @@ describe('AC-1 · a bound credential is refused without, or with another, resour
     expect(stranger.status).toBe(400);
   });
 
-  it('refuses the password grant and the machine grant to a bound credential, which could name no resource', async () => {
-    const password = await fetch(`${base}/oauth2/token`, form({ grant_type: 'password', username: 'person@example.test', password: PASSWORD, client_id: 'connector-a' }));
-    expect(password.status).toBeGreaterThanOrEqual(400);
-    const basic = Buffer.from('connector-a:whatever').toString('base64');
-    const machine = await fetch(`${base}/oauth2/token`, { ...form({ grant_type: 'client_credentials' }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basic}` } });
-    expect(machine.status).toBeGreaterThanOrEqual(400);
+  // The seed refuses these grants on a bound credential, so the table is written directly to reach the
+  // server's own guards: a credential that holds the grant and passes the grant and secret checks.
+  it('refuses the password grant to a bound credential that holds it, though the password is right', async () => {
+    await fixtures.client(db.store, {
+      _id: 'bound-password', name: 'Bound, with password', applicationId: 'app-ops', grantTypes: ['authorization_code', 'password'],
+      redirectUris: [REDIRECT], resources: [WORKSPACE_A], isConfidential: false
+    });
+    const res = await fetch(`${base}/oauth2/token`, form({ grant_type: 'password', username: 'person@example.test', password: PASSWORD, client_id: 'bound-password' }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe('unauthorized_client');
+    expect(body.error_description).toMatch(/resource-bound client has no password grant/);
+    // The same credential, unbound, is served: it is the binding that refuses, nothing else.
+    await db.store.clients.update('bound-password', { resources: [] });
+    const unbound = await fetch(`${base}/oauth2/token`, form({ grant_type: 'password', username: 'person@example.test', password: PASSWORD, client_id: 'bound-password' }));
+    expect(unbound.status).toBe(200);
+    expect(decodeJwt((await unbound.json()).access_token).aud).toBe('ops-default');
+  });
+
+  it('refuses the machine grant to a bound confidential credential that holds it, with the right secret', async () => {
+    await fixtures.client(db.store, {
+      _id: 'bound-machine', name: 'Bound, machine', applicationId: 'app-ops', grantTypes: ['client_credentials'],
+      secretHash: hashSecret('the-secret'), resources: [WORKSPACE_A], isConfidential: true
+    });
+    const basic = Buffer.from('bound-machine:the-secret').toString('base64');
+    const ask = () => fetch(`${base}/oauth2/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basic}` },
+      body: new URLSearchParams({ grant_type: 'client_credentials', resource: WORKSPACE_A }).toString()
+    });
+    const res = await ask();
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe('unauthorized_client');
+    expect(body.error_description).toMatch(/resource-bound client has no client_credentials grant/);
+    await db.store.clients.update('bound-machine', { resources: [] });
+    expect((await ask()).status).toBe(200);
   });
 });
 
@@ -392,6 +423,7 @@ describe('AC-3 · the RFC 8414 document fits a public client, with or without th
     expect(doc.revocation_endpoint).toBe(`${iss}/oauth2/revoke`);
     expect(doc.code_challenge_methods_supported).toContain('S256');
     expect(doc.token_endpoint_auth_methods_supported).toContain('none');
+    expect(doc.revocation_endpoint_auth_methods_supported).toEqual(['none']);
     expect(doc.resource_indicators_supported).toBe(true);
     expect(doc).not.toHaveProperty('registration_endpoint');
     expect(doc).not.toHaveProperty('client_id_metadata_document_supported');
@@ -429,6 +461,17 @@ describe('AC-3 · the RFC 8414 document fits a public client, with or without th
       expect(as[k]).toBe(oidc[k]);
     }
     expect(oidc.token_endpoint_auth_methods_supported).toContain('none');
+  });
+});
+
+describe('the revocation endpoint takes no client authentication, as the document says', () => {
+  beforeEach(() => seed());
+
+  it('revokes a refresh token presented with no client credentials, and the chain ends', async () => {
+    const { refresh_token } = await (await signIn()).json();
+    const revoked = await fetch(`${base}/oauth2/revoke`, form({ token: refresh_token }));
+    expect(revoked.status).toBe(200);
+    expect((await refresh(refresh_token)).status).toBe(400);
   });
 });
 

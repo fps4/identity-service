@@ -122,7 +122,8 @@ db.oauth_clients.insertOne({
   routes** (`/v1/me`, `/v1/approvals`, `/principals`, `/admin/v1` and the MCP transport), whatever roles it carries.
   Its values must be in canonical form — lowercase scheme and host, no default port, no trailing slash — since
   that is how a connector client sends a `resource`, and the match is exact. A bound credential holds only the
-  `authorization_code` (and `refresh_token`) grants; the seed refuses `client_credentials` and `password` on it.
+  `authorization_code` (and `refresh_token`) grants; the seed refuses `client_credentials` and `password` on it, and the token endpoint refuses both to a bound credential
+  whatever the table holds (`unauthorized_client`).
   Dropping `resources` from the seed unbinds the credential on the next run. Set through the seed only (the admin
   API's `create_client` does not take `resources`).
 - A credential's `_id` (the `client_id`) auto-generates a UUID when omitted; it **requires** an
