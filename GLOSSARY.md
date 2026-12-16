@@ -115,7 +115,9 @@ Terms where identity-service's business language and code diverge, or that a con
   Google's `id_token`, guarding the Google leg against replay.
 
 - **Session** — a `sessions` document bounding a user token's absolute lifetime. Refresh tokens
-  never outlive their session; revoking the session (`status: revoked`) kills refresh.
+  never outlive their session; revoking the session (`status: revoked`) kills refresh. `/oauth2/revoke` ends
+  the one a refresh token names; the management plane's `revoke_sessions` ends a person's sessions on one
+  client or on all, without any refresh token (an access token already issued stays good until it expires).
 
 - **Refresh token** — an opaque, high-entropy, single-use (rotating) token. Only its SHA-256 hash is
   stored; presenting it mints a fresh access + refresh pair while its session is active.

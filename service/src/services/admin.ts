@@ -1,9 +1,10 @@
 import { randomUUID, randomBytes } from 'crypto';
+import { CONFIG } from '../config.js';
 import { hashSecret } from '../utils/hash.js';
 import { rotateSigningKey, listPublicKeys } from '../utils/key-store.js';
 import { generateInviteCode, inviteCodeDigest, deriveInviteStatus } from './invites.js';
 import type { Logger } from '../utils/logger.js';
-import type { AppRole, AssignmentDocument, OAuthClientDocument, UserDocument } from '../models/index.js';
+import type { AppRole, AssignmentDocument, OAuthClientDocument, SessionDocument, UserDocument } from '../models/index.js';
 import { ConditionFailed, type Store, type Transaction } from '../db/index.js';
 import {
   ActRefused,
@@ -45,6 +46,27 @@ export interface AdminServiceDependencies {
    * it is optional only so a unit test can exercise an operation without the registry.
    */
   record?: RecordConfig;
+  /** The deployment's token lifetimes, in seconds — what `revoke_sessions` tells its caller about. Default: `CONFIG.oauth`. */
+  lifetimes?: { accessTokenTtlSec: number; refreshTokenTtlSec: number };
+}
+
+/** Who made a `revoke_sessions` call and by which door, as its audit entry names them. */
+export interface RevokeSessionsCaller {
+  clientId?: string;
+  subject?: string;
+  method: string;
+  path: string;
+}
+
+export interface RevokeSessionsResult {
+  email: string;
+  /** The client the call named, or null for every client of the person's. */
+  clientId: string | null;
+  /** How many sessions were ended; 0 when the call found none, and then nothing was ended. */
+  ended: number;
+  /** An access token already issued is not recalled; this is how long one can still be good, at most. */
+  accessTokenLifetimeMinutes: number;
+  message: string;
 }
 
 /** An Application (ADR-0020) — a product: owns its name, default audience, role catalogue, and the
@@ -683,6 +705,126 @@ export function createAdminService(deps: AdminServiceDependencies) {
     return { email, applicationId, revoked: true };
   }
 
+  /**
+   * End every session a person has on one client, or on all of theirs (maestro ADR-0086 §5.3 —
+   * US-0382). A refresh checks its session, so no refresh token of an ended session works again;
+   * an access token already issued is not recalled and lasts until it expires. The sessions are found by
+   * the person's subjects (`sub` is the user's id, or a linked identity's provider subject) through the
+   * sessions' own index, and — for sessions made before they carried a client — through the refresh
+   * tokens issued inside the refresh lifetime. They are ended in batches under the transaction ceiling;
+   * the last batch carries the audit entry and the `SessionsRevoked` event, so a call that ends sessions
+   * leaves exactly one of each. A call that finds none ends nothing, records no event and still leaves its
+   * audit entry (with a count of 0), so a mistyped call is visible.
+   */
+  async function revokeSessions(
+    input: { email: string; clientId?: string },
+    ctx?: ActContext,
+    caller: RevokeSessionsCaller = { method: 'ADMIN', path: 'revoke_sessions' }
+  ): Promise<RevokeSessionsResult> {
+    const recorder = recorderFor(ctx);
+    if (typeof input.email !== 'string' || !input.email.trim()) throw new AdminServiceError('email is required', 400, 'invalid_input');
+    if (input.clientId !== undefined && input.clientId !== null && typeof input.clientId !== 'string') throw new AdminServiceError('clientId must be a string', 400, 'invalid_input');
+    // Only an absent (or null) client means every client. A blank one is a mistake, and the wide reading of it would end sign-ins nobody named.
+    if (typeof input.clientId === 'string' && !input.clientId.trim()) throw new AdminServiceError('clientId must not be blank; leave it out to end the sessions on every client', 400, 'invalid_input');
+    const clientId = typeof input.clientId === 'string' ? input.clientId.trim() : undefined;
+    const user = await resolveUserByEmail(input.email);
+    if (clientId) {
+      // The record's event names the client as a token, so one that is not could not be recorded.
+      if (!isBodyToken(clientId)) throw new AdminServiceError(`client id "${clientId}" must be an identifier, not free text`, 400, 'invalid_input');
+      if (!(await store.clients.get(clientId))) throw new AdminServiceError('Client not found', 404, 'client_not_found');
+    }
+    const lifetimes = deps.lifetimes ?? CONFIG.oauth;
+    const accessTokenLifetimeMinutes = Math.ceil(lifetimes.accessTokenTtlSec / 60);
+    const at = nowFn();
+
+    // The person: a local login's `sub` is the user's id, a federated login's the provider's subject.
+    const subjects = [...new Set([user._id, ...user.identities.map((i) => i.subject)])];
+    const found = new Map<string, SessionDocument>();
+    for (const subject of subjects) {
+      for (const session of await store.sessions.listByPerson(subject, clientId)) found.set(session._id, session);
+    }
+    const since = new Date(at.getTime() - lifetimes.refreshTokenTtlSec * 1000);
+    for (const { sessionId } of await store.tokens.sessionsOfPersonSince(since, subjects, clientId)) {
+      if (found.has(sessionId)) continue;
+      const session = await store.sessions.get(sessionId);
+      if (session) found.set(session._id, session);
+    }
+    const active = [...found.values()].filter((s) => s.status === 'active' && s.expiresAt.getTime() > at.getTime());
+
+    const principal = recorder ? await ensureUserPrincipal(store, user) : null;
+    const entry = (ended: number) => ({
+      at,
+      principalClientId: caller.clientId,
+      principalSubject: caller.subject,
+      action: 'session.revoke',
+      method: caller.method,
+      path: caller.path,
+      targetType: 'user',
+      targetId: user._id,
+      status: 200,
+      meta: {
+        ...(ctx ? { principal: ctx.actor.principal } : {}),
+        person: principal?.id ?? user.principalId ?? user._id,
+        client: clientId ?? 'all',
+        sessions: ended
+      }
+    });
+    const result = (ended: number): RevokeSessionsResult => ({
+      email: user.email,
+      clientId: clientId ?? null,
+      ended,
+      accessTokenLifetimeMinutes,
+      message: `${ended === 0 ? 'No active session found; nothing was ended.' : `Ended ${ended} session${ended === 1 ? '' : 's'}: no refresh token of ${ended === 1 ? 'it' : 'them'} works again.`} Access tokens already issued are not recalled: each stays good until it expires, at most ${accessTokenLifetimeMinutes} minutes.`
+    });
+
+    if (active.length === 0) {
+      await store.audit.create(entry(0));
+      deps.logger?.info?.({ email: user.email, clientId }, 'admin found no session to revoke');
+      return result(0);
+    }
+
+    // The audit entry and the event say how many sessions this call ended, written in the transaction of the
+    // last batch that ended any. A batch that fails after earlier ones ended theirs is recorded for what had
+    // ended by then (below), so an ended session is never without its entry and its event.
+    const record = async (tx: Transaction, ended: number, cutShortOf?: number) => {
+      const e = entry(ended);
+      store.audit.put(tx, cutShortOf === undefined ? e : { ...e, meta: { ...e.meta, cutShort: true, of: cutShortOf } });
+      if (recorder && principal) {
+        await recorder.emit(tx, [{
+          type: 'SessionsRevoked', subject: principal.id,
+          body: { scope: clientId ? 'client' : 'all', ...(clientId ? { client: clientId } : {}), sessions: ended }
+        }]);
+      }
+    };
+    const BATCH = 50;
+    let endedSoFar = 0;
+    for (let i = 0; i < active.length; i += BATCH) {
+      const batch = active.slice(i, i + BATCH);
+      const last = i + BATCH >= active.length;
+      try {
+        await transact(async (tx) => {
+          for (const session of batch) store.sessions.endIn(tx, session._id, at);
+          if (last) await record(tx, active.length);
+        });
+      } catch (err) {
+        if (endedSoFar === 0) throw err; // nothing was ended, so nothing is owed a record
+        deps.logger?.error?.({ err, email: user.email, clientId, ended: endedSoFar, of: active.length }, 'revoke_sessions was cut short');
+        try {
+          await transact((tx) => record(tx, endedSoFar, active.length));
+        } catch (recordErr) {
+          deps.logger?.error?.({ err: recordErr, email: user.email, clientId, ended: endedSoFar }, 'revoke_sessions was cut short and its record could not be written');
+        }
+        throw new AdminServiceError(
+          `Ended ${endedSoFar} of ${active.length} sessions before a write failed: the act was cut short (recorded for the ${endedSoFar} ended). Call again to end the rest.`,
+          500, 'sessions_partially_ended'
+        );
+      }
+      endedSoFar += batch.length;
+    }
+    deps.logger?.info?.({ email: user.email, clientId, sessions: active.length }, 'admin revoked sessions');
+    return result(active.length);
+  }
+
   /** List the users assigned to an application (its "members"), with their app-scoped roles. */
   async function listApplicationMembers(applicationId: string) {
     await requireApplicationDoc(applicationId);
@@ -830,7 +972,7 @@ export function createAdminService(deps: AdminServiceDependencies) {
     listClients, createClient, rotateClientSecret, deleteClient,
     listUsers, createUser, resetUserPassword, setUserStatus, unlockUser, deleteUser,
     linkUserIdentity, unlinkUserIdentity,
-    assignUser, updateAssignment, revokeAssignment, listApplicationMembers, listUserAssignments,
+    assignUser, updateAssignment, revokeAssignment, revokeSessions, listApplicationMembers, listUserAssignments,
     createInvite, listInvites, revokeInvite,
     rotateKey, keyStatus, getStats
   };

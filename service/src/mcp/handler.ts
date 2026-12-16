@@ -26,6 +26,8 @@ export interface ToolDef {
   description: string;
   areaScope: string;
   inputSchema: Record<string, unknown>;
+  /** The tool writes its own audit entry inside its act's transaction, so the generic one on success is skipped (a refusal or an error is still written). */
+  ownsAudit?: boolean;
   /** `principal` is the verified caller; a mutating tool resolves its act context from it (ADR-0022). */
   handler: (args: any, principal: AdminPrincipal) => Promise<unknown>;
 }
@@ -104,6 +106,14 @@ export const TOOLS: ToolDef[] = [
     areaScope: ADMIN_SCOPES.users,
     inputSchema: obj({ email: str, status: { type: 'string', enum: ['active', 'disabled'] } }, ['email', 'status']),
     handler: async (a, p) => { await adminService.setUserStatus(a.email, a.status, await actOf(p)); return { ok: true }; }
+  },
+  {
+    name: 'revoke_sessions',
+    description: "End every sign-in of one person on one client (clientId), or on all of their clients (no clientId): no refresh token of those sessions works again, so the person must sign in again. It is how a connector's sign-in is ended without holding its refresh token. Access tokens already issued are not recalled; the answer says how many minutes they can last. Answers how many sessions it ended, and 0 when it found none.",
+    areaScope: ADMIN_SCOPES.users,
+    inputSchema: obj({ email: str, clientId: str }, ['email']),
+    ownsAudit: true,
+    handler: async (a, p) => adminService.revokeSessions(a, await actOf(p), { clientId: p.clientId, subject: p.subject, method: 'MCP', path: 'revoke_sessions' })
   },
   {
     name: 'unlock_user',
@@ -259,7 +269,7 @@ async function handleToolCall(id: unknown, principal: AdminPrincipal, params: an
 
   try {
     const result = await tool.handler(params?.arguments ?? {}, principal);
-    void deps.writeAudit(principal, tool.name, true);
+    if (!tool.ownsAudit) void deps.writeAudit(principal, tool.name, true);
     return ok(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
   } catch (err) {
     const message = (err as { message?: string })?.message ?? 'tool failed';

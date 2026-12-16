@@ -867,6 +867,7 @@ export function createOAuthServer(deps: OAuthServerDependencies) {
       await store.sessions.create({
         _id: sessionId,
         contactId: args.sub,
+        clientId: args.client._id,
         context: args.email ? { email: args.email } : {},
         status: 'active',
         expiresAt: sessionExpiresAt,

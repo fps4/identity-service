@@ -2,7 +2,7 @@
 title: "0023: The store is DynamoDB (maestro ADR-0018)"
 summary: "identity-service's data access moves from MongoDB/mongoose to one DynamoDB table per deployment, made and owned by the Terraform module and reached by a role — no database credential exists. The shared shape every maestro component uses: items keyed pk/sk under realm#<kind> or ws#<workspace>#<kind>, every item carrying its kind, two general indexes and a sparse pending index, TTL on expires_at. Every act is one TransactWriteItems; uniqueness is a conditional put where the value is the key and a unique item in the same transaction where it is not; the outbox's sequence is allocated on the condition the counter did not move, and an act that lost that race is run again from its reads. Every mongoose index maps to a key, an index or a unique item, listed here."
 status: accepted
-last_updated: 2026-09-20
+last_updated: 2026-12-16
 date: 2026-09-20
 related:
   - https://github.com/fps4/maestro/blob/main/docs/decisions/0018-dynamodb-is-the-mvp-database.md
@@ -14,6 +14,13 @@ related:
   - ../architecture.md
   - ../../guides/deployment.md
 ---
+
+> **Amended (2026-12-16), with `revoke_sessions` (maestro ADR-0086 §5.3, story US-0382):** an OAuth session
+> now names the client it was made on, and sits on `gsi1` under `realm#session#person#<subject>` /
+> `<clientId>#<id>` — a person's sessions, all or one client's, one query. It is the only new access path:
+> no index is added (`gsi1` was unused by sessions), so `table.ts` and `terraform/table.tf` do not change. A
+> legacy `/v1/sessions` session, and an OAuth session made before the client was recorded, is not on it; the
+> latter is found through its refresh tokens until it has expired. The rest of this decision stands.
 
 ## Context
 
