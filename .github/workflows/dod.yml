@@ -43,8 +43,8 @@ jobs:
       DYNAMODB_ENDPOINT: http://127.0.0.1:8000
       AWS_REGION: local
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           # The service depends on @fps4/maestro-spine, which needs Node >= 22.14; the Lambda
           # runtime is nodejs22.x. The other packages stay on 20 until they move.
@@ -60,8 +60,8 @@ jobs:
       run:
         working-directory: sdk
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
       - run: npm install
@@ -74,8 +74,8 @@ jobs:
       run:
         working-directory: react
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
       - run: npm install
@@ -92,8 +92,8 @@ jobs:
     # it is not wired into the gate yet (it needs a browser install step); nothing about the runner
     # stops it any more.
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
       - run: npm install
@@ -107,9 +107,9 @@ jobs:
     # image` scan of the built tag (cf. ../maestro dod.yml) to catch pinned transitives this fs scan can't.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: cache the trivy vuln DB # warm-start so a registry blip/rate-limit doesn't flake the gate
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/trivy
           key: trivy-db
