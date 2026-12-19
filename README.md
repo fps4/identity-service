@@ -229,10 +229,9 @@ on 2026-12-19 (25 hold, 0 fail, 0 cannot be told overall):
 | No self-hosted runner | holds |
 | Writers | the organisation's owners alone |
 
-The secret `FORBIDDEN_PATTERNS` that `public-guards.yml` reads is not set on this repository after the
-transfer (no Actions secret is listed). Without it the guard still runs every other check (tenant
-paths, `.env` files, AWS account ids and ARNs, a self-hosted runner, Terraform state) and skips only
-the check for a tenant's names, as the workflow says it may; it is set again by the organisation's owner.
+The secret `FORBIDDEN_PATTERNS` that `public-guards.yml` reads was not listed on this repository after the
+transfer. The organisation's owner set it again on 2026-12-19, and the guard was run again on `main` with it
+in place and passed. Until then the guard had run every other check and skipped only the check for a tenant's names.
 
 ## Docs
 
