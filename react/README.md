@@ -1,22 +1,22 @@
-# @fps4/identity-service-react
+# @themaestro-dev/identity-service-react
 
 Optional React UI for [identity-service](../README.md) — a drop-in `<Login/>` for consumer apps
 (RQ-0003 / [ADR-0002](../docs/design/decisions/0002-optional-react-ui-package.md)).
 
-This package is **separate from the headless `@fps4/identity-service-sdk` SDK** on purpose: server-side
+This package is **separate from the headless `@themaestro-dev/identity-service-sdk` SDK** on purpose: server-side
 consumers (e.g. the client-credentials grant) never pull in React. It depends only on React (peer);
 it talks to identity-service's HTTP API directly.
 
 ## Install
 
 ```bash
-npm install @fps4/identity-service-react react
+npm install @themaestro-dev/identity-service-react react
 ```
 
 ## Usage
 
 ```tsx
-import { Login } from '@fps4/identity-service-react';
+import { Login } from '@themaestro-dev/identity-service-react';
 
 export function LoginPage() {
   return (
@@ -59,7 +59,7 @@ verifier and the callback completes the exchange:
 />
 
 // app/auth/callback/page.tsx (the registered redirect_uri)
-import { completeGoogleLoginFromRedirect } from '@fps4/identity-service-react';
+import { completeGoogleLoginFromRedirect } from '@themaestro-dev/identity-service-react';
 const token = await completeGoogleLoginFromRedirect({
   baseUrl, clientId: 'coach-web', redirectUri: 'https://app.example.com/auth/callback',
 });
@@ -77,7 +77,7 @@ styling contract. It posts a local-credential registration and hands the created
 It does **not** log the user in (that stays a separate step, like the SDK); compose it with `<Login/>`.
 
 ```tsx
-import { Register } from '@fps4/identity-service-react';
+import { Register } from '@themaestro-dev/identity-service-react';
 
 <Register
   baseUrl="https://auth-dev.example.com"

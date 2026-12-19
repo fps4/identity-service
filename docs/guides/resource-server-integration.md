@@ -62,7 +62,7 @@ own permissions. (ADR-0005, RQ-0005 scope §5; ADR-0019 for the app-scoping and 
 - **JWKS** at `/.well-known/jwks.json` for signature verification.
 - **OAuth2 endpoints** — `/oauth2/token` (local password grant) and authorization-code + PKCE
   (Google SSO).
-- **A login widget** — the `@fps4/identity-service-react` `<Login/>` component.
+- **A login widget** — the `@themaestro-dev/identity-service-react` `<Login/>` component.
 - **Operator entitlement & role provisioning** — per-application **assignments** (`POST /admin/v1/assignments`,
   the console, or the seed's per-user `assignments:`), drawing roles from each application's **role
   catalogue** (ADR-0019; see [deployment configuration](./tenant-config.md)).

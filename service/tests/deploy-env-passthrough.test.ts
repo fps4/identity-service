@@ -12,7 +12,7 @@
  * The check is cheap and fails loudly the moment someone removes the forwarding from the compose
  * files — which is the only reason the class of bug is hard to spot by review. (It used to also cover
  * the committed ds1 deploy config and the secrets the ds1 deploy workflow appended; both are gone with
- * that workflow — fps4/maestro ADR-0017 — so only the compose seam is left to guard.)
+ * that workflow — themaestro-dev/maestro ADR-0017 — so only the compose seam is left to guard.)
  */
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'fs';
