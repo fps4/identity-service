@@ -1,7 +1,7 @@
 {
-  "name": "@fps4/identity-service-react",
+  "name": "@themaestro-dev/identity-service-react",
   "version": "0.3.0",
-  "description": "Optional React UI for identity-service — drop-in <Login/> and <Register/> for consumer apps (RQ-0003 / RQ-0015), with opt-in Auth0-style card chrome (RQ-0016). Separate from the headless @fps4/identity-service-sdk SDK so server-side consumers never pull in React.",
+  "description": "Optional React UI for identity-service — drop-in <Login/> and <Register/> for consumer apps (RQ-0003 / RQ-0015), with opt-in Auth0-style card chrome (RQ-0016). Separate from the headless @themaestro-dev/identity-service-sdk SDK so server-side consumers never pull in React.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -10,7 +10,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fps4/identity-service.git",
+    "url": "git+https://github.com/themaestro-dev/identity-service.git",
     "directory": "react"
   },
   "publishConfig": {

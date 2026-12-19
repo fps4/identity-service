@@ -1,15 +1,15 @@
-# Publish @fps4/identity-service-react to GitHub Packages (npm.pkg.github.com).
+# Publish @themaestro-dev/identity-service-react to GitHub Packages (npm.pkg.github.com).
 #
 # Trigger: push a tag `react-v<version>` (e.g. react-v0.3.0) — the version must match
 # react/package.json. Or run manually via workflow_dispatch (with an optional dry-run).
 #
-# Auth: the automatic GITHUB_TOKEN (with `packages: write` below) publishes @fps4 packages to THIS
+# Auth: the automatic GITHUB_TOKEN (with `packages: write` below) publishes @themaestro-dev packages to THIS
 # repo's org — the reliable path for GitHub Packages' npm registry. A fine-grained PAT is deliberately
 # NOT used: that registry rejects it ("token does not match expected scopes"). If cross-repo publishing
 # is ever needed, use a *classic* PAT with write:packages via a secret. The committed react/.npmrc maps
-# @fps4 -> GitHub Packages and reads NODE_AUTH_TOKEN.
+# @themaestro-dev -> GitHub Packages and reads NODE_AUTH_TOKEN.
 #
-# Runs on a GitHub-hosted runner (fps4/maestro ADR-0017: a public repository runs no self-hosted runner).
+# Runs on a GitHub-hosted runner (themaestro-dev/maestro ADR-0017: a public repository runs no self-hosted runner).
 name: publish-react
 
 on:
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   publish:
-    name: publish @fps4/identity-service-react
+    name: publish @themaestro-dev/identity-service-react
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -71,5 +71,5 @@ jobs:
             npm publish --dry-run
           else
             npm publish
-            echo "::notice::Published @fps4/identity-service-react@$(node -p "require('./package.json').version") to GitHub Packages"
+            echo "::notice::Published @themaestro-dev/identity-service-react@$(node -p "require('./package.json').version") to GitHub Packages"
           fi

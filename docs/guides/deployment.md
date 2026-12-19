@@ -54,7 +54,7 @@ composes the module, the issuer, secrets, seeding, backups and the console's sta
 - **The console** is not in the module — the README says why and what follows.
 
 The tenant's private repository (`fps4/maestro-config-<tenant>` —
-[`maestro/docs/tenancy-and-config.md`](https://github.com/fps4/maestro/blob/main/docs/tenancy-and-config.md)) composes the
+[`maestro/docs/tenancy-and-config.md`](https://github.com/themaestro-dev/maestro/blob/main/docs/tenancy-and-config.md)) composes the
 module with its own values and **applies it from its own pipeline** (ADR-0016, ADR-0017).
 **Nothing in this repository deploys anywhere.** Its CI runs on GitHub-hosted runners and ends at the
 gate: [`terraform.yml`](../../.github/workflows/terraform.yml) formats, validates and tests the module

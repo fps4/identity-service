@@ -1,7 +1,7 @@
 // Google SSO (RQ-0001) for the drop-in <Login/> (RQ-0012). The redirect leg is browser-owned: begin
 // the flow (build the /oauth2/authorize URL with a fresh PKCE pair) and, after Google returns to the
 // consumer's callback, complete it (exchange the code for a user token). Framework-free and
-// dependency-free — PKCE uses the Web Crypto API — mirroring the headless @fps4/identity-service-sdk
+// dependency-free — PKCE uses the Web Crypto API — mirroring the headless @themaestro-dev/identity-service-sdk
 // contract so the two agree. Unlike the password grant, the consumer owns a callback route; this module
 // gives it a one-call helper (`completeGoogleLoginFromRedirect`) so that route stays a one-liner.
 

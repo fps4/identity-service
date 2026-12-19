@@ -20,7 +20,7 @@ identity-service/
  │    ├── Dockerfile   # Container build
  ├── sdk/              # Headless TypeScript client for the API
  │    └── src/
- ├── react/            # Optional React UI: drop-in <Login/> (@fps4/identity-service-react)
+ ├── react/            # Optional React UI: drop-in <Login/> (@themaestro-dev/identity-service-react)
  │    └── src/
  ├── console/          # Optional operator admin console (Next.js, @fps4/identity-service-console)
  │    └── app/
@@ -123,7 +123,7 @@ Each move is an entry in the audit log (`approval.request`, `approval.approve`, 
 ## SDK Usage
 
 ```ts
-import { ComponentAuthClient } from '@fps4/identity-service-sdk';
+import { ComponentAuthClient } from '@themaestro-dev/identity-service-sdk';
 
 const client = new ComponentAuthClient({
   baseUrl: 'https://auth.example.com'
@@ -174,12 +174,12 @@ Run `npm install && npm run build` inside `sdk/` to compile distributable assets
 
 ### React login component
 
-For React consumers, `@fps4/identity-service-react` (in `react/`) ships a drop-in `<Login/>` for the
+For React consumers, `@themaestro-dev/identity-service-react` (in `react/`) ships a drop-in `<Login/>` for the
 local email/password IdP — so apps don't rebuild the form. It's a **separate, opt-in** package (React
 peer dependency only); the headless SDK stays UI-free.
 
 ```tsx
-import { Login } from '@fps4/identity-service-react';
+import { Login } from '@themaestro-dev/identity-service-react';
 
 <Login
   baseUrl="https://auth-dev.example.com"
@@ -197,6 +197,42 @@ thin server-side client over the `/admin/v1` management plane (ADR-0007): dashbo
 (with role-catalogue, members, and credentials — ADR-0020), user, assignment, and signing-key management.
 The admin bearer token stays in server env and never reaches the browser; no direct database access.
 Distinct from the consumer-facing `<Login/>` widget. See [`console/README.md`](console/README.md).
+
+## Where this repository lives
+
+This repository is `themaestro-dev/identity-service`, public. It moved on 2026-12-19 from
+`fps4/identity-service` (repository id 1083140589, unchanged by the transfer); the old address still
+redirects, which is how a consumer's pinned `https://github.com/fps4/identity-service.git` fetch keeps
+working. Never create a repository called `fps4/identity-service` again, or the redirect ends. Nothing
+deploys from this repository (its workflows run on GitHub-hosted runners and end at the gate).
+
+**Packages.** GitHub Packages takes a package into the scope of the repository's owner, so from here
+the two packages are published as `@themaestro-dev/identity-service-sdk` (`sdk/`, 0.1.0) and
+`@themaestro-dev/identity-service-react` (`react/`, 0.3.0); each package directory's `.npmrc` maps the
+`@themaestro-dev` scope to `https://npm.pkg.github.com`. The two earlier packages,
+`@fps4/identity-service-sdk` (0.1.0) and `@fps4/identity-service-react` (0.3.0), stay in fps4 as
+published and are not republished; no repository of fps4's was found installing either on 2026-12-17.
+The server and console packages (`@fps4/identity-service-server`, `@fps4/identity-service-console`) are
+private and never published; they keep their names for now, as does the `@fps4/maestro-spine`
+dependency, which is maestro's to move.
+
+**The organisation's rules on this repository**, read with `organisation-rules.sh themaestro-dev --check`
+on 2026-12-19 (25 hold, 0 fail, 0 cannot be told overall):
+
+| Row | State on 2026-12-19 |
+|---|---|
+| Head branches deleted on merge | holds |
+| Actions token reads only and approves no pull request | holds |
+| Secret scanning with push protection | set that day |
+| Ruleset on `main` (a pull request only, no force push, no deletion) | set that day |
+| A fork's workflow waits for approval | holds |
+| No self-hosted runner | holds |
+| Writers | the organisation's owners alone |
+
+The secret `FORBIDDEN_PATTERNS` that `public-guards.yml` reads is not set on this repository after the
+transfer (no Actions secret is listed). Without it the guard still runs every other check (tenant
+paths, `.env` files, AWS account ids and ARNs, a self-hosted runner, Terraform state) and skips only
+the check for a tenant's names, as the workflow says it may; it is set again by the organisation's owner.
 
 ## Docs
 
@@ -224,7 +260,7 @@ Local, which an image build cannot reach.
 
 Deployment is serverless AWS as the Terraform module in [`terraform/`](terraform/), composed by a
 tenant's private configuration repository (`fps4/maestro-config-<tenant>` —
-[`maestro/docs/tenancy-and-config.md`](https://github.com/fps4/maestro/blob/main/docs/tenancy-and-config.md)) and applied by the
+[`maestro/docs/tenancy-and-config.md`](https://github.com/themaestro-dev/maestro/blob/main/docs/tenancy-and-config.md)) and applied by the
 tenant's own pipeline; maestro's ADR-0016 and ADR-0017. Nothing in this repository deploys anywhere —
 its CI runs on GitHub-hosted runners and ends at the gate ([`terraform.yml`](.github/workflows/terraform.yml):
 `fmt`, `validate`, `terraform test` against a mocked provider, the bundles built and booted) — and the

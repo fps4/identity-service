@@ -2,7 +2,7 @@ name: public-guards
 
 # Guards for a public repository: no tenant paths, no AWS account ids, no stray .env files, no
 # self-hosted runner, no Terraform state, and none of the strings in the FORBIDDEN_PATTERNS secret (a
-# real tenant's and application's names, kept outside the tree). The same script as fps4/maestro's;
+# real tenant's and application's names, kept outside the tree). The same script as themaestro-dev/maestro's;
 # see its docs/build-standards.md §1 and docs/tenancy-and-config.md.
 #
 # Runs on a GitHub-hosted runner: it is a shell script over git, nothing to build. The secret may be
